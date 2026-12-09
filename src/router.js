@@ -1,6 +1,7 @@
 // Unified Web API Router for EdgeOne Pages Functions, EdgeOne Edge Functions, and Node dev server.
 
 import { FanqieClient } from "./client.js";
+import { buildLegadoSource, buildUserscript } from "./clients.js";
 import { getEnvVar, getSharedDeviceManager } from "./device.js";
 import { decryptFontText, listSupportedFonts } from "./font.js";
 
@@ -75,6 +76,8 @@ export function getApiManifest() {
       { method: "GET", path: "/api/comic/image", params: "url, key", description: "漫画加密图片代理与 AES-GCM 解密" },
       { method: "GET/POST", path: "/api/font/decrypt", params: "text, font_id", description: "网页版自定义字体解密" },
       { method: "GET", path: "/api/book/css", params: "uri | css_map, scope", description: "获取书籍样式表" },
+      { method: "GET", path: "/api/legado.json", aliases: ["/api/client/legado"], params: "api_key(可选), download=0|1", description: "获取适配当前域名的 Legado（阅读）书源 JSON" },
+      { method: "GET", path: "/api/fqweb-edge-helper.user.js", aliases: ["/api/client/userscript.user.js"], params: "api_key(可选)", description: "点击直接安装到油猴（Tampermonkey）的番茄小说助手脚本" },
       { method: "GET", path: "/reading/*", description: "兼容原版 FQWeb 的签名透传代理" },
     ],
   };
@@ -91,6 +94,43 @@ export async function handleRequest(request, env = {}, options = {}) {
   // Public info/health check
   if (path === "/api" || path === "/api/index") {
     return ok(getApiManifest());
+  }
+
+  // Public Client Distribution Endpoints (Legado Book Source & Tampermonkey Userscript)
+  if (path === "/api/legado.json" || path === "/api/client/legado" || path === "/api/client/legado.json") {
+    const clientApiKey = (url.searchParams.get("api_key") || "").trim();
+    const sources = buildLegadoSource(url.origin, clientApiKey);
+    const extraHeaders = {
+      "Cache-Control": clientApiKey ? "private, no-store" : "public, max-age=300",
+    };
+    if (url.searchParams.get("download") === "1") {
+      extraHeaders["Content-Disposition"] = 'attachment; filename="legado-source.json"';
+    }
+    return new Response(JSON.stringify(sources, null, 2), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        ...CORS_HEADERS,
+        ...extraHeaders,
+      },
+    });
+  }
+
+  if (
+    path === "/api/fqweb-edge-helper.user.js" ||
+    path === "/api/client/fqweb-edge-helper.user.js" ||
+    path === "/api/client/userscript.user.js"
+  ) {
+    const clientApiKey = (url.searchParams.get("api_key") || "").trim();
+    const script = buildUserscript(url.origin, clientApiKey);
+    return new Response(script, {
+      status: 200,
+      headers: {
+        "Content-Type": "application/javascript; charset=utf-8",
+        "Cache-Control": clientApiKey ? "private, no-store" : "public, max-age=300",
+        ...CORS_HEADERS,
+      },
+    });
   }
 
   const deviceManager = options.deviceManager || getSharedDeviceManager(env, options.fetch);

@@ -515,6 +515,134 @@
       font-size: 11px;
     }
 
+    /* Client Integration Card */
+    .client-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+      gap: 16px;
+    }
+    .client-box {
+      background: var(--card-soft);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .client-box-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .client-box-title {
+      font-size: 15px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .legado-layout {
+      display: flex;
+      gap: 16px;
+      align-items: center;
+      flex-wrap: wrap;
+    }
+    .qr-panel {
+      flex: 0 0 auto;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .qr-box {
+      width: 156px;
+      height: 156px;
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+    }
+    .qr-box svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .qr-mode-tabs {
+      display: inline-flex;
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .qr-mode-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+    }
+    .qr-mode-btn.active {
+      background: rgba(255, 95, 0, 0.18);
+      color: #ff944d;
+      font-weight: 600;
+    }
+    .client-info {
+      flex: 1 1 200px;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .url-box {
+      font-family: var(--mono);
+      font-size: 12px;
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      padding: 8px 10px;
+      color: #cbd5e1;
+      word-break: break-all;
+      line-height: 1.45;
+    }
+    .feature-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .feature-tag {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.12);
+      color: #93c5fd;
+      border: 1px solid rgba(59, 130, 246, 0.25);
+    }
+    .btn-link {
+      text-decoration: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .inline-check {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      color: var(--muted);
+      cursor: pointer;
+      user-select: none;
+    }
+
     /* Toast */
     .toast {
       position: fixed;
@@ -607,6 +735,82 @@
         </div>
         <div class="fp-grid" id="fingerprintGrid">
           <div class="sub">正在加载设备与指纹信息…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Client Integration Panel (Legado Book Source & Tampermonkey Userscript) -->
+    <section class="card" id="clientCard">
+      <div class="card-head">
+        <h2 class="card-title">
+          客户端一键接入
+          <span class="pill ok">自动适配当前域名</span>
+        </h2>
+        <label class="inline-check" title="勾选后若顶部填写了 API Key，会自动写入书源与油猴脚本配置">
+          <input type="checkbox" id="chkEmbedApiKey" />
+          <span>链接附带当前 API Key</span>
+        </label>
+      </div>
+
+      <div class="client-grid">
+        <!-- Legado Book Source -->
+        <div class="client-box">
+          <div class="client-box-head">
+            <div class="client-box-title">
+              📖 Legado（阅读 App）书源
+              <span class="pill orange">JSON 接口</span>
+            </div>
+            <div class="qr-mode-tabs" id="qrModeTabs">
+              <button type="button" class="qr-mode-btn active" data-mode="scheme">扫码一键导入</button>
+              <button type="button" class="qr-mode-btn" data-mode="raw">纯链接二维码</button>
+            </div>
+          </div>
+
+          <div class="legado-layout">
+            <div class="qr-panel">
+              <div class="qr-box" id="legadoQrBox" title="使用阅读 App 扫码导入书源"></div>
+              <div class="sub" id="qrModeHint" style="text-align:center;">阅读 App「扫码导入」直达</div>
+            </div>
+            <div class="client-info">
+              <div class="sub">
+                支持阅读 App <strong>网络导入</strong>、<strong>扫码导入</strong> 或手机端点击下方按钮直接唤起导入，内置搜索、分类筛选、高清封面、分卷目录与小说/漫画正文解密。
+              </div>
+              <div class="url-box" id="legadoUrlText">-</div>
+              <div class="btn-group">
+                <a class="btn btn-primary btn-sm btn-link" id="btnLegadoImport" href="#">📱 一键导入阅读</a>
+                <button class="btn btn-secondary btn-sm" type="button" id="btnCopyLegado">复制书源链接</button>
+                <a class="btn btn-secondary btn-sm btn-link" id="btnDownloadLegado" href="/api/legado.json?download=1">下载 JSON</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tampermonkey Userscript -->
+        <div class="client-box">
+          <div class="client-box-head">
+            <div class="client-box-title">
+              🐒 番茄小说助手（油猴脚本）
+              <span class="pill ok">点击直装 .user.js</span>
+            </div>
+          </div>
+
+          <div class="client-info">
+            <div class="sub">
+              适配桌面/手机浏览器（Tampermonkey / Violentmonkey / ScriptCat）。点击下方按钮后油猴扩展会自动拦截 <code>.user.js</code> 并弹出安装确认界面，支持自动更新。
+            </div>
+            <div class="feature-tags">
+              <span class="feature-tag">阅读页解锁小说/漫画</span>
+              <span class="feature-tag">网页字体反混淆</span>
+              <span class="feature-tag">详情页下载 TXT/EPUB</span>
+              <span class="feature-tag">AI 听书段落高亮</span>
+              <span class="feature-tag">零外部 CDN 依赖</span>
+            </div>
+            <div class="url-box" id="userscriptUrlText">-</div>
+            <div class="btn-group" style="margin-top: auto;">
+              <a class="btn btn-primary btn-sm btn-link" id="btnInstallUserscript" href="/api/fqweb-edge-helper.user.js" target="_blank" rel="noopener">⚡ 一键安装到油猴</a>
+              <button class="btn btn-secondary btn-sm" type="button" id="btnCopyUserscript">复制脚本链接</button>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -1559,6 +1763,8 @@
         { name: "css_map", label: "或 css_map JSON", value: "" },
         { name: "scope", label: "作用域选择器 (可选)", value: "#reader" },
       ]},
+      { id: "legadoSource", method: "GET", path: "/api/legado.json", desc: "Legado 书源", params: [] },
+      { id: "userscript", method: "GET", path: "/api/fqweb-edge-helper.user.js", desc: "油猴脚本", params: [] },
     ];
 
     let activeSingle = SINGLE_ENDPOINTS[0];
@@ -1663,7 +1869,394 @@
       }
     });
 
+    // -------------------- Pure-JS ISO/IEC 18004 QR Code (EC Level M, V1-V10) --------------------
+    const QR_V_TABLE = [
+      null,
+      { ec: 10, blocks: [[1, 16]], align: [] },
+      { ec: 16, blocks: [[1, 28]], align: [6, 18] },
+      { ec: 26, blocks: [[1, 44]], align: [6, 22] },
+      { ec: 18, blocks: [[2, 32]], align: [6, 26] },
+      { ec: 24, blocks: [[2, 43]], align: [6, 30] },
+      { ec: 16, blocks: [[4, 27]], align: [6, 34] },
+      { ec: 18, blocks: [[4, 31]], align: [6, 22, 38], vbits: 0x07c94 },
+      { ec: 22, blocks: [[2, 38], [2, 39]], align: [6, 24, 42], vbits: 0x085bc },
+      { ec: 22, blocks: [[3, 36], [2, 37]], align: [6, 26, 46], vbits: 0x09a99 },
+      { ec: 26, blocks: [[4, 43], [1, 44]], align: [6, 28, 50], vbits: 0x0a4d3 },
+    ];
+
+    const GF_EXP = new Uint8Array(512);
+    const GF_LOG = new Uint8Array(256);
+    (() => {
+      let x = 1;
+      for (let i = 0; i < 255; i++) {
+        GF_EXP[i] = x;
+        GF_LOG[x] = i;
+        x <<= 1;
+        if (x & 0x100) x ^= 0x11d;
+      }
+      for (let i = 255; i < 512; i++) GF_EXP[i] = GF_EXP[i - 255];
+    })();
+
+    function gfMul(a, b) {
+      return a === 0 || b === 0 ? 0 : GF_EXP[GF_LOG[a] + GF_LOG[b]];
+    }
+
+    function rsCompute(data, ecLen) {
+      let gen = [1];
+      for (let i = 0; i < ecLen; i++) {
+        const next = new Array(gen.length + 1).fill(0);
+        const factor = GF_EXP[i];
+        for (let j = 0; j < gen.length; j++) {
+          next[j] ^= gen[j];
+          next[j + 1] ^= gfMul(gen[j], factor);
+        }
+        gen = next;
+      }
+      const rem = new Uint8Array(ecLen);
+      for (let i = 0; i < data.length; i++) {
+        const coef = data[i] ^ rem[0];
+        rem.copyWithin(0, 1);
+        rem[ecLen - 1] = 0;
+        if (coef !== 0) {
+          for (let j = 0; j < ecLen; j++) {
+            rem[j] ^= gfMul(gen[j + 1], coef);
+          }
+        }
+      }
+      return rem;
+    }
+
+    function qrFormatBits(mask) {
+      let d = mask & 7;
+      let rem = d << 10;
+      for (let i = 14; i >= 10; i--) {
+        if ((rem >>> i) & 1) rem ^= 0x537 << (i - 10);
+      }
+      return ((d << 10) | rem) ^ 0x5412;
+    }
+
+    function encodeQrMatrix(text) {
+      const payload = new TextEncoder().encode(text);
+      let version = 0;
+      let totalDataBytes = 0;
+      for (let v = 1; v < QR_V_TABLE.length; v++) {
+        const cap = QR_V_TABLE[v].blocks.reduce((s, [cnt, dc]) => s + cnt * dc, 0);
+        const headerBits = 4 + (v <= 9 ? 8 : 16);
+        if (headerBits + payload.length * 8 <= cap * 8) {
+          version = v;
+          totalDataBytes = cap;
+          break;
+        }
+      }
+      if (!version) return null;
+
+      const info = QR_V_TABLE[version];
+      const bits = [];
+      const pushBits = (val, len) => {
+        for (let i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1);
+      };
+      pushBits(0b0100, 4);
+      pushBits(payload.length, version <= 9 ? 8 : 16);
+      for (const b of payload) pushBits(b, 8);
+      const maxBits = totalDataBytes * 8;
+      for (let i = 0; i < 4 && bits.length < maxBits; i++) bits.push(0);
+      while (bits.length % 8 !== 0) bits.push(0);
+      const padBytes = [0xec, 0x11];
+      let padIdx = 0;
+      while (bits.length < maxBits) {
+        pushBits(padBytes[padIdx++ & 1], 8);
+      }
+
+      const dataBytes = new Uint8Array(totalDataBytes);
+      for (let i = 0; i < totalDataBytes; i++) {
+        let b = 0;
+        for (let j = 0; j < 8; j++) b = (b << 1) | bits[i * 8 + j];
+        dataBytes[i] = b;
+      }
+
+      const dataBlocks = [];
+      const ecBlocks = [];
+      let off = 0;
+      for (const [cnt, dc] of info.blocks) {
+        for (let k = 0; k < cnt; k++) {
+          const blk = dataBytes.subarray(off, off + dc);
+          off += dc;
+          dataBlocks.push(blk);
+          ecBlocks.push(rsCompute(blk, info.ec));
+        }
+      }
+
+      const codewords = [];
+      const maxDataLen = Math.max(...dataBlocks.map((b) => b.length));
+      for (let i = 0; i < maxDataLen; i++) {
+        for (const blk of dataBlocks) if (i < blk.length) codewords.push(blk[i]);
+      }
+      for (let i = 0; i < info.ec; i++) {
+        for (const blk of ecBlocks) codewords.push(blk[i]);
+      }
+
+      const size = version * 4 + 17;
+      const mat = Array.from({ length: size }, () => new Uint8Array(size));
+      const func = Array.from({ length: size }, () => new Uint8Array(size));
+
+      const setFunc = (r, c, dark) => {
+        if (r < 0 || c < 0 || r >= size || c >= size) return;
+        mat[r][c] = dark ? 1 : 0;
+        func[r][c] = 1;
+      };
+
+      const drawFinder = (tr, tc) => {
+        for (let dr = -1; dr <= 7; dr++) {
+          for (let dc = -1; dc <= 7; dc++) {
+            const inside = dr >= 0 && dr <= 6 && dc >= 0 && dc <= 6;
+            const dark =
+              inside &&
+              (dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4));
+            setFunc(tr + dr, tc + dc, dark);
+          }
+        }
+      };
+
+      drawFinder(0, 0);
+      drawFinder(0, size - 7);
+      drawFinder(size - 7, 0);
+
+      for (let i = 8; i < size - 8; i++) {
+        setFunc(6, i, i % 2 === 0);
+        setFunc(i, 6, i % 2 === 0);
+      }
+
+      for (const ar of info.align) {
+        for (const ac of info.align) {
+          if (func[ar][ac]) continue;
+          for (let dr = -2; dr <= 2; dr++) {
+            for (let dc = -2; dc <= 2; dc++) {
+              setFunc(ar + dr, ac + dc, Math.max(Math.abs(dr), Math.abs(dc)) !== 1);
+            }
+          }
+        }
+      }
+
+      setFunc(size - 8, 8, true);
+      for (let i = 0; i < 9; i++) {
+        if (i !== 6) {
+          func[8][i] = 1;
+          func[i][8] = 1;
+        }
+      }
+      for (let i = 0; i < 8; i++) {
+        func[8][size - 1 - i] = 1;
+        func[size - 1 - i][8] = 1;
+      }
+
+      if (info.vbits) {
+        for (let i = 0; i < 18; i++) {
+          const bit = (info.vbits >>> i) & 1;
+          const a = Math.floor(i / 3);
+          const b = size - 11 + (i % 3);
+          setFunc(a, b, bit);
+          setFunc(b, a, bit);
+        }
+      }
+
+      let bitIdx = 0;
+      const totalStreamBits = codewords.length * 8;
+      for (let right = size - 1; right >= 1; right -= 2) {
+        if (right === 6) right = 5;
+        const upward = (((size - 1 - right) >> 1) & 1) === 0;
+        for (let step = 0; step < size; step++) {
+          const r = upward ? size - 1 - step : step;
+          for (let dx = 0; dx < 2; dx++) {
+            const c = right - dx;
+            if (func[r][c]) continue;
+            let bit = 0;
+            if (bitIdx < totalStreamBits) {
+              bit = (codewords[bitIdx >> 3] >>> (7 - (bitIdx & 7))) & 1;
+              bitIdx++;
+            }
+            mat[r][c] = bit;
+          }
+        }
+      }
+
+      const maskCond = (m, r, c) => {
+        switch (m) {
+          case 0: return (r + c) % 2 === 0;
+          case 1: return r % 2 === 0;
+          case 2: return c % 3 === 0;
+          case 3: return (r + c) % 3 === 0;
+          case 4: return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0;
+          case 5: return ((r * c) % 2) + ((r * c) % 3) === 0;
+          case 6: return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0;
+          case 7: return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0;
+          default: return false;
+        }
+      };
+
+      const applyFormat = (grid, mask) => {
+        const fb = qrFormatBits(mask);
+        for (let i = 0; i < 6; i++) grid[8][i] = (fb >>> (14 - i)) & 1;
+        grid[8][7] = (fb >>> 8) & 1;
+        grid[8][8] = (fb >>> 7) & 1;
+        grid[7][8] = (fb >>> 6) & 1;
+        for (let i = 0; i < 6; i++) grid[5 - i][8] = (fb >>> (5 - i)) & 1;
+        for (let i = 0; i < 8; i++) grid[8][size - 1 - i] = (fb >>> i) & 1;
+        for (let i = 0; i < 7; i++) grid[size - 1 - i][8] = (fb >>> (14 - i)) & 1;
+      };
+
+      const penaltyScore = (grid) => {
+        let score = 0;
+        let darkCount = 0;
+        for (let r = 0; r < size; r++) {
+          let run = 1;
+          for (let c = 0; c < size; c++) {
+            if (grid[r][c]) darkCount++;
+            if (c > 0) {
+              if (grid[r][c] === grid[r][c - 1]) {
+                run++;
+                if (run === 5) score += 3;
+                else if (run > 5) score += 1;
+              } else {
+                run = 1;
+              }
+            }
+          }
+        }
+        for (let c = 0; c < size; c++) {
+          let run = 1;
+          for (let r = 1; r < size; r++) {
+            if (grid[r][c] === grid[r - 1][c]) {
+              run++;
+              if (run === 5) score += 3;
+              else if (run > 5) score += 1;
+            } else {
+              run = 1;
+            }
+          }
+        }
+        for (let r = 0; r < size - 1; r++) {
+          for (let c = 0; c < size - 1; c++) {
+            const v = grid[r][c];
+            if (v === grid[r][c + 1] && v === grid[r + 1][c] && v === grid[r + 1][c + 1]) score += 3;
+          }
+        }
+        const pct = (darkCount * 100) / (size * size);
+        score += Math.floor(Math.abs(pct - 50) / 5) * 10;
+        return score;
+      };
+
+      let bestGrid = null;
+      let bestScore = Infinity;
+      for (let m = 0; m < 8; m++) {
+        const g = mat.map((row, r) => {
+          const copy = new Uint8Array(row);
+          for (let c = 0; c < size; c++) {
+            if (!func[r][c] && maskCond(m, r, c)) copy[c] ^= 1;
+          }
+          return copy;
+        });
+        applyFormat(g, m);
+        const sc = penaltyScore(g);
+        if (sc < bestScore) {
+          bestScore = sc;
+          bestGrid = g;
+        }
+      }
+      return bestGrid;
+    }
+
+    function renderQrSvg(text) {
+      const grid = encodeQrMatrix(text);
+      if (!grid) {
+        return `<div style="color:#0f172a;font-size:11px;text-align:center;padding:8px;">链接过长，请取消附带密钥或直接复制链接</div>`;
+      }
+      const n = grid.length;
+      const quiet = 4;
+      const dim = n + quiet * 2;
+      const paths = [];
+      for (let r = 0; r < n; r++) {
+        for (let c = 0; c < n; c++) {
+          if (grid[r][c]) {
+            paths.push(`M${c + quiet},${r + quiet}h1v1h-1z`);
+          }
+        }
+      }
+      return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${dim} ${dim}" shape-rendering="crispEdges"><rect width="${dim}" height="${dim}" fill="#ffffff"/><path d="${paths.join("")}" fill="#0f172a"/></svg>`;
+    }
+
+    // -------------------- Client Distribution Panel (Legado & Userscript) --------------------
+    let qrMode = "scheme";
+
+    function getClientUrls() {
+      const origin = window.location.origin;
+      const embedKey = document.getElementById("chkEmbedApiKey")?.checked;
+      const key = embedKey ? (apiKeyInput.value || "").trim() : "";
+      const qs = key ? `?api_key=${encodeURIComponent(key)}` : "";
+      const legadoJsonUrl = `${origin}/api/legado.json${qs}`;
+      const legadoDownloadUrl = `${origin}/api/legado.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
+      const legadoSchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoJsonUrl)}`;
+      const userscriptUrl = `${origin}/api/fqweb-edge-helper.user.js${qs}`;
+      return { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, userscriptUrl };
+    }
+
+    function refreshClientLinks() {
+      const { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, userscriptUrl } = getClientUrls();
+      document.getElementById("legadoUrlText").textContent = legadoJsonUrl;
+      document.getElementById("btnLegadoImport").href = legadoSchemeUrl;
+      document.getElementById("btnDownloadLegado").href = legadoDownloadUrl;
+
+      document.getElementById("userscriptUrlText").textContent = userscriptUrl;
+      document.getElementById("btnInstallUserscript").href = userscriptUrl;
+
+      const qrPayload = qrMode === "scheme" ? legadoSchemeUrl : legadoJsonUrl;
+      document.getElementById("legadoQrBox").innerHTML = renderQrSvg(qrPayload);
+      document.getElementById("qrModeHint").textContent =
+        qrMode === "scheme" ? "阅读 App「扫码导入」直达" : "书源 JSON 直链二维码";
+    }
+
+    async function copyToClipboard(text, okMsg) {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+        } else {
+          const ta = document.createElement("textarea");
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand("copy");
+          ta.remove();
+        }
+        toast(okMsg);
+      } catch {
+        toast("复制失败，请手动选中复制");
+      }
+    }
+
+    document.querySelectorAll("#qrModeTabs .qr-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        qrMode = btn.dataset.mode || "scheme";
+        document.querySelectorAll("#qrModeTabs .qr-mode-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+        refreshClientLinks();
+      });
+    });
+
+    document.getElementById("chkEmbedApiKey").addEventListener("change", refreshClientLinks);
+    apiKeyInput.addEventListener("input", () => {
+      if (document.getElementById("chkEmbedApiKey").checked) refreshClientLinks();
+    });
+
+    document.getElementById("btnCopyLegado").addEventListener("click", () => {
+      copyToClipboard(getClientUrls().legadoJsonUrl, "已复制 Legado 书源链接");
+    });
+
+    document.getElementById("btnCopyUserscript").addEventListener("click", () => {
+      copyToClipboard(getClientUrls().userscriptUrl, "已复制油猴脚本安装链接");
+    });
+
     // -------------------- Bootstrap --------------------
+    refreshClientLinks();
     renderSuiteSkeleton();
     selectSingle(SINGLE_ENDPOINTS[0]);
     loadDeviceInfo(false);

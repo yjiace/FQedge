@@ -93,6 +93,8 @@
 | 听书 | `GET` | `/api/audio/timepoint` | - | 600s | 获取听书段落时间轴标记 |
 | 漫画 | `GET` | `/api/comic/image` | - | 86400s | 代理下载并 AES-GCM 解密漫画加密图片 |
 | 工具 | `GET/POST` | `/api/font/decrypt` | - | 无 | 解密番茄网页版自定义字体混淆文本 |
+| 客户端 | `GET` | `/api/legado.json` | `/api/client/legado` | 300s | 返回自动适配当前域名的 Legado（阅读 App）书源 JSON 数组（支持 `api_key`、`download=1`） |
+| 客户端 | `GET` | `/api/fqweb-edge-helper.user.js` | `/api/client/userscript.user.js` | 300s | 返回 `application/javascript` 油猴脚本，浏览器点击可直接唤起油猴安装（支持 `api_key`） |
 | 兼容 | `GET` | `/reading/*` | - | 无 | 兼容原 FQWeb 的签名透传代理 |
 
 ---

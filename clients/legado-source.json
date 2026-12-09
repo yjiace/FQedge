@@ -1,4 +1,5 @@
-{
+[
+  {
     "bookSourceComment": "\n基于 FQWeb EdgeOne 服务（https://fq.smallyoung.cn）定制的番茄小说书源。\n1. 搜索、书籍详情、目录与正文（含小说纯文本/插图/漫画解密）均接入 EdgeOne 预处理接口。\n2. 发现页保留男生/女生全分类动态拉取，支持性别/分类/状态/字数筛选，并内置「热门搜索推荐」。\n3. 点击书源右上角「登录」可一键检测后端状态、刷新虚拟设备或清除分类缓存；如后端启用 FQ_API_KEY，可在请求头（header）的 X-API-Key 中填入密钥。\n4. 目录支持自定义分卷显示：在书源变量中可配置 {\"volume\":{\"status\":true,\"mode\":1}}（mode=1 独立卷名，mode=2 卷名前缀）。",
     "bookSourceGroup": "番茄",
     "bookSourceName": "番茄小说 (EdgeOne)",
@@ -61,4 +62,5 @@
     },
     "searchUrl": "https://fq.smallyoung.cn/api/search?query={{key}}&page={{page}}&tab_type=1",
     "weight": 0
-}
+  }
+]

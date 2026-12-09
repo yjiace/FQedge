@@ -15,6 +15,8 @@
 // @grant        GM_xmlhttpRequest
 // @grant        unsafeWindow
 // @run-at       document-start
+// @downloadURL  https://fq.smallyoung.cn/api/fqweb-edge-helper.user.js
+// @updateURL    https://fq.smallyoung.cn/api/fqweb-edge-helper.user.js
 // ==/UserScript==
 
 (function () {

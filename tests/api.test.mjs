@@ -386,6 +386,34 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.ok(refreshJson.data.fingerprint?.cdid);
   assert.notEqual(refreshJson.data.fingerprint.cdid, oldCdid);
 
+  // 9b. Client distribution endpoints: /api/legado.json and /api/fqweb-edge-helper.user.js (public, dynamic origin)
+  const legadoRes = await handleRequest(
+    new Request("https://demo.example.org/api/legado.json?api_key=custom-k"),
+    env,
+    opts
+  );
+  assert.equal(legadoRes.status, 200);
+  assert.match(legadoRes.headers.get("content-type") || "", /application\/json/);
+  const legadoArr = await legadoRes.json();
+  assert.ok(Array.isArray(legadoArr) && legadoArr.length === 1);
+  assert.equal(legadoArr[0].bookSourceUrl, "https://demo.example.org");
+  assert.ok(legadoArr[0].searchUrl.startsWith("https://demo.example.org/api/search"));
+  assert.equal(JSON.parse(legadoArr[0].header)["X-API-Key"], "custom-k");
+
+  const usRes = await handleRequest(
+    new Request("https://demo.example.org/api/fqweb-edge-helper.user.js?api_key=custom-k"),
+    env,
+    opts
+  );
+  assert.equal(usRes.status, 200);
+  assert.match(usRes.headers.get("content-type") || "", /application\/javascript/);
+  const usText = await usRes.text();
+  assert.ok(usText.includes("// ==UserScript=="));
+  assert.ok(usText.includes('apiBase: "https://demo.example.org"'));
+  assert.ok(usText.includes('apiKey: "custom-k"'));
+  assert.ok(usText.includes("// @connect      demo.example.org"));
+  assert.ok(usText.includes("// @downloadURL  https://demo.example.org/api/fqweb-edge-helper.user.js"));
+
   // 9. EdgeOne Pages Function wrappers smoke check (/api and /api/*)
   const apiRootRes = await edgeApiIndexHandler({
     request: new Request("https://fq.example.com/api"),

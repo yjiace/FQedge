@@ -5,6 +5,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { syncClients } from "./sync-clients.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -16,6 +17,7 @@ const MODULE_ORDER = [
   "src/text.js",
   "src/device.js",
   "src/client.js",
+  "src/clients.js",
   "src/router.js",
 ];
 
@@ -28,6 +30,7 @@ function stripModuleSyntax(code) {
 }
 
 async function build() {
+  await syncClients();
   const parts = [];
   for (const relPath of MODULE_ORDER) {
     const absPath = path.join(rootDir, relPath);
