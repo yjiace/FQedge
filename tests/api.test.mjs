@@ -1,0 +1,436 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  SHARED_KEY,
+  b64decode,
+  b64encode,
+  decryptChapter,
+  decryptComicImage,
+  encryptDeviceRegister,
+  getSubtle,
+  gunzip,
+  gzip,
+  hex,
+  md5,
+  sm3,
+  sniffImageMime,
+} from "../src/crypto.js";
+import { signRequest } from "../src/sign.js";
+import { decryptFontText, listSupportedFonts } from "../src/font.js";
+import { formatDateTime, hdCover, htmlToPlainText, scopeCss } from "../src/text.js";
+import { DeviceManager } from "../src/device.js";
+import { FanqieClient, isAllowedImageUrl } from "../src/client.js";
+import { handleRequest } from "../src/router.js";
+import edgeApiHandler from "../edge-functions/api/[[default]].js";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, "..");
+
+async function encryptAesCbc(keyBuf, ivBytes, plaintextBytes) {
+  const subtle = getSubtle();
+  const key = await subtle.importKey("raw", keyBuf, { name: "AES-CBC" }, false, ["encrypt"]);
+  const ct = await subtle.encrypt({ name: "AES-CBC", iv: ivBytes }, key, plaintextBytes);
+  const combined = new Uint8Array(ivBytes.length + ct.byteLength);
+  combined.set(ivBytes, 0);
+  combined.set(new Uint8Array(ct), ivBytes.length);
+  return b64encode(combined);
+}
+
+test("crypto: MD5 & SM3 standard test vectors", () => {
+  assert.equal(md5(""), "d41d8cd98f00b204e9800998ecf8427e");
+  assert.equal(md5("abc"), "900150983cd24fb0d6963f7d28e17f72");
+  assert.equal(md5("message digest"), "f96b697d7cb7938d525a2f31aaf161d0");
+
+  // GB/T 32905-2016 standard SM3("abc")
+  assert.equal(
+    hex(sm3("abc")),
+    "66c7f0f462eeedd9d1f2d46bdc10e4e24167c4875cf2f7a2297da02b8f4ba8e0"
+  );
+});
+
+test("crypto: gzip/gunzip and device register payload encryption", async () => {
+  const sample = "番茄小说 EdgeOne 测试文本 1234567890";
+  const compressed = await gzip(sample);
+  const decompressed = await gunzip(compressed);
+  assert.equal(new TextDecoder().decode(decompressed), sample);
+
+  const encReg = new Uint8Array(await encryptDeviceRegister(JSON.stringify({ hello: "world" })));
+  assert.deepEqual([...encReg.slice(0, 6)], [116, 99, 5, 16, 0, 0]);
+  assert.ok(encReg.length > 38);
+});
+
+test("crypto: chapter AES-CBC + gzip decryption and comic AES-GCM decryption", async () => {
+  const rawKey = new Uint8Array(16).fill(0x42).buffer;
+  const iv = new Uint8Array(16).fill(0x11);
+  const html = "<article><h1>第一章</h1><p>你好世界</p></article>";
+  const gzipped = new Uint8Array(await gzip(html));
+  const encryptedB64 = await encryptAesCbc(rawKey, iv, gzipped);
+
+  const plain = await decryptChapter(encryptedB64, { compress_status: 1 }, rawKey);
+  assert.equal(plain, html);
+
+  // Comic AES-GCM
+  const comicKeyHex = "00112233445566778899aabbccddeeff";
+  const gcmIv = new Uint8Array(12).fill(0x33);
+  const jpegPayload = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
+  const subtle = getSubtle();
+  const gcmKey = await subtle.importKey(
+    "raw",
+    new Uint8Array(comicKeyHex.match(/../g).map((h) => parseInt(h, 16))),
+    { name: "AES-GCM" },
+    false,
+    ["encrypt"]
+  );
+  const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: gcmIv }, gcmKey, jpegPayload));
+  const combined = new Uint8Array(gcmIv.length + ct.length);
+  combined.set(gcmIv, 0);
+  combined.set(ct, gcmIv.length);
+
+  const decBuf = await decryptComicImage(combined.buffer, comicKeyHex);
+  assert.deepEqual(new Uint8Array(decBuf), jpegPayload);
+  assert.equal(sniffImageMime(decBuf), "image/jpeg");
+});
+
+test("sign: signRequest produces valid x-argus, x-ladon, x-khronos, and X-SS-STUB", async () => {
+  const url = "https://reading.snssdk.com/reading/bookapi/detail/v?device_id=123456&version_name=7.0.1.32&book_id=999";
+  const headers = await signRequest(url, '{"a":1}');
+  assert.ok(headers["x-argus"].length > 20);
+  assert.ok(headers["x-ladon"].length > 20);
+  assert.match(headers["x-khronos"], /^\d{10}$/);
+  assert.match(headers["x-ss-req-ticket"], /^\d{13}$/);
+  assert.equal(headers["X-SS-STUB"], md5('{"a":1}'));
+
+  const argusBytes = new Uint8Array(b64decode(headers["x-argus"]));
+  assert.deepEqual([...argusBytes.slice(0, 2)], [242, 129]);
+});
+
+test("font & text helpers: font cipher decryption, htmlToPlainText, formatDateTime, hdCover, scopeCss", () => {
+  assert.deepEqual(listSupportedFonts(), ["DNMrHsV173Pd4pgy", "fKts9tCXDjS49UhH", "_search"]);
+  // 58344 = 0xE3E8 -> 'D' in DNMrHsV173Pd4pgy, '体' in fKts9tCXDjS49UhH
+  assert.equal(decryptFontText("\uE3E8\uE3E9测试", "DNMrHsV173Pd4pgy"), "D在测试");
+  assert.equal(decryptFontText("\uE3E8\uE3E9", "fKts9tCXDjS49UhH"), "体y");
+
+  const txt = htmlToPlainText(
+    "<article><h1>第一章 初遇</h1><p>第一段&amp;内容。</p><p>第二段&nbsp;内容。</p></article>",
+    "第一章 初遇"
+  );
+  assert.equal(txt, "第一段&内容。\n\n第二段 内容。");
+
+  assert.equal(formatDateTime(1700000000000), "2023-11-15 06:13:20");
+  assert.equal(
+    hdCover("https://p3-reading-sign.fqnovelpic.com/novel-pic/abc~tplv-resize:225:0.image?x=1"),
+    "https://p6-novel.byteimg.com/origin/novel-pic/abc"
+  );
+  assert.equal(scopeCss("body { color: red; margin: 4px; } p { text-indent: 2em; }", "#reader"),
+    ":where(#reader){ margin: 4px; }:where(#reader) p{ text-indent: 2em; }"
+  );
+  assert.equal(isAllowedImageUrl("https://p3-novel.byteimg.com/origin/a.jpg"), true);
+  assert.equal(isAllowedImageUrl("http://127.0.0.1/secret"), false);
+  assert.equal(isAllowedImageUrl("https://evil.example.com/a.jpg"), false);
+});
+
+test("router & edge-functions: full mocked end-to-end API flow + KV + API key auth", async () => {
+  const kvStore = new Map();
+  const mockKV = {
+    async get(k) { return kvStore.get(k) ?? null; },
+    async put(k, v) { kvStore.set(k, v); },
+    async delete(k) { kvStore.delete(k); },
+  };
+
+  const chapterKeyBytes = new Uint8Array(16).fill(0x7a);
+  const keyRespIv = new Uint8Array(16).fill(0x22);
+  const encryptedKeyForClient = await encryptAesCbc(SHARED_KEY, keyRespIv, chapterKeyBytes);
+
+  const chapterHtml = "<article><h1>第1章</h1><p>正文测试段落</p></article>";
+  const chapterIv = new Uint8Array(16).fill(0x55);
+  const encryptedChapter = await encryptAesCbc(
+    chapterKeyBytes.buffer,
+    chapterIv,
+    new Uint8Array(await gzip(chapterHtml))
+  );
+
+  const mockFetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/device_register")) {
+      return new Response(JSON.stringify({
+        device_id: 9876543210,
+        device_id_str: "9876543210",
+        install_id_str: "1234567890",
+      }));
+    }
+    if (u.pathname.includes("/privilege/add")) {
+      return new Response(JSON.stringify({ code: 0, data: { expire_time: "2099-01-01" } }));
+    }
+    if (u.pathname.includes("/crypt/registerkey")) {
+      return new Response(JSON.stringify({ code: 0, data: { key: encryptedKeyForClient, keyver: 7 } }));
+    }
+    if (u.pathname.includes("/bookapi/search/tab/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        search_tabs: [{
+          tab_type: 1,
+          title: "书籍",
+          passback: 10,
+          has_more: true,
+          data: [{
+            show_type: 110,
+            book_data: [{
+              book_id: "7143038691944959011",
+              book_name: "十日终焉",
+              author: "杀虫队队员",
+              thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
+              abstract: "简介",
+              creation_status: "0",
+              word_number: "2000000",
+              score: "9.8",
+            }],
+          }],
+        }],
+      }));
+    }
+    if (u.pathname.includes("/bookapi/detail/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          book_id: "7143038691944959011",
+          book_name: "十日终焉",
+          author: "杀虫队队员",
+          thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
+          abstract: "简介",
+          creation_status: "0",
+          word_number: 2000000,
+          last_chapter_first_pass_time: 1700000000,
+        },
+      }));
+    }
+    if (u.pathname.includes("/bookapi/directory/all_items/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          item_data_list: [{
+            item_id: "10001",
+            title: "第1章",
+            first_pass_time: 1700000000,
+            chapter_word_number: 3000,
+            volume_name: "第一卷",
+          }],
+        },
+      }));
+    }
+    if (u.pathname.includes("/reader/full/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          item_id: "10001",
+          key_version: 7,
+          compress_status: 1,
+          content: encryptedChapter,
+          novel_data: { title: "第1章", book_id: "7143038691944959011" },
+        },
+      }));
+    }
+    if (u.pathname.includes("/reader/batch_full/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          "10001": {
+            code: 0,
+            key_version: 7,
+            compress_status: 1,
+            content: encryptedChapter,
+            novel_data: { title: "第1章", book_id: "7143038691944959011" },
+          },
+        },
+      }));
+    }
+    if (u.pathname.includes("/bookapi/audio/toneinfo/")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { tts_tones: [{ id: 1, title: "温柔女声", tone_gender: 2 }] },
+      }));
+    }
+    return new Response("Not Found", { status: 404 });
+  };
+
+  const env = { FQ_KV: mockKV, FQ_API_KEY: "secret-123" };
+  const dm = new DeviceManager(env, mockFetch);
+  const client = new FanqieClient(env, mockFetch, dm);
+  const opts = { deviceManager: dm, client, fetch: mockFetch };
+
+  // 1. Unauthorized without API key
+  const unauthRes = await handleRequest(new Request("https://fq.example.com/api/search?query=十日终焉"), env, opts);
+  assert.equal(unauthRes.status, 401);
+
+  // 2. Health endpoint is public
+  const healthRes = await handleRequest(new Request("https://fq.example.com/api/health"), env, opts);
+  assert.equal(healthRes.status, 200);
+  const healthJson = await healthRes.json();
+  assert.equal(healthJson.code, 0);
+  assert.equal(healthJson.data.device.kv_enabled, true);
+
+  // 3. Search with X-API-Key
+  const searchRes = await handleRequest(
+    new Request("https://fq.example.com/search?query=十日终焉", { headers: { "X-API-Key": "secret-123" } }),
+    env,
+    opts
+  );
+  const searchJson = await searchRes.json();
+  assert.equal(searchJson.code, 0);
+  assert.equal(searchJson.data.books[0].title, "十日终焉");
+  assert.ok(kvStore.has("fq:device:v1"));
+
+  // 4. Book info + Catalog
+  const infoRes = await handleRequest(
+    new Request("https://fq.example.com/info?book_id=7143038691944959011&with_catalog=1&api_key=secret-123"),
+    env,
+    opts
+  );
+  const infoJson = await infoRes.json();
+  assert.equal(infoJson.data.status, "完结");
+  assert.equal(infoJson.data.chapter_list[0].item_id, "10001");
+
+  // 5. Decrypted single chapter content (format=both)
+  const contentRes = await handleRequest(
+    new Request("https://fq.example.com/content?item_id=10001&format=both", {
+      headers: { Authorization: "Bearer secret-123" },
+    }),
+    env,
+    opts
+  );
+  const contentJson = await contentRes.json();
+  assert.equal(contentJson.code, 0);
+  assert.equal(contentJson.data.content, chapterHtml);
+  assert.equal(contentJson.data.text, "正文测试段落");
+
+  // 6. Batch chapter POST
+  const batchRes = await handleRequest(
+    new Request("https://fq.example.com/api/chapter/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-API-Key": "secret-123" },
+      body: JSON.stringify({ item_ids: ["10001"], format: "text" }),
+    }),
+    env,
+    opts
+  );
+  const batchJson = await batchRes.json();
+  assert.equal(batchJson.data["10001"].content, "正文测试段落");
+
+  // 7. Audio tones
+  const tonesRes = await handleRequest(
+    new Request("https://fq.example.com/api/audio/tones?book_id=7143038691944959011&api_key=secret-123"),
+    env,
+    opts
+  );
+  const tonesJson = await tonesRes.json();
+  assert.equal(tonesJson.data[0].name, "温柔女声");
+
+  // 8. SSRF protection on comic image proxy
+  const ssrfRes = await handleRequest(
+    new Request("https://fq.example.com/api/comic/image?url=http://169.254.169.254/latest/meta-data/&api_key=secret-123"),
+    env,
+    opts
+  );
+  assert.equal(ssrfRes.status, 502);
+
+  // 8b. Device info & full fingerprint + manual device refresh
+  const devInfoRes = await handleRequest(
+    new Request("https://fq.example.com/api/device/info", { headers: { "X-API-Key": "secret-123" } }),
+    env,
+    opts
+  );
+  const devInfoJson = await devInfoRes.json();
+  assert.equal(devInfoJson.code, 0);
+  assert.equal(devInfoJson.data.device_id, "9876543210");
+  assert.ok(devInfoJson.data.fingerprint?.cdid);
+  assert.ok(devInfoJson.data.fingerprint?.openudid);
+  assert.ok(Array.isArray(devInfoJson.data.fingerprint?.ipv6_list));
+
+  const oldCdid = devInfoJson.data.fingerprint.cdid;
+  const refreshRes = await handleRequest(
+    new Request("https://fq.example.com/api/device/refresh", {
+      method: "POST",
+      headers: { "X-API-Key": "secret-123" },
+    }),
+    env,
+    opts
+  );
+  const refreshJson = await refreshRes.json();
+  assert.equal(refreshJson.code, 0);
+  assert.ok(refreshJson.data.fingerprint?.cdid);
+  assert.notEqual(refreshJson.data.fingerprint.cdid, oldCdid);
+
+  // 9. EdgeOne Pages Function wrapper smoke check
+  const pagesRes = await edgeApiHandler({
+    request: new Request("https://fq.example.com/api/font/decrypt?text=%EE%8F%A8&font_id=DNMrHsV173Pd4pgy"),
+    env: {},
+  });
+  const pagesJson = await pagesRes.json();
+  assert.equal(pagesJson.code, 0);
+  assert.equal(pagesJson.data.decrypted, "D");
+});
+
+test("standalone dist/edgeone-edge-function.js runs cleanly in simulated EdgeOne runtime", async () => {
+  const code = await readFile(path.join(rootDir, "dist", "edgeone-edge-function.js"), "utf8");
+  let fetchListener = null;
+
+  const sandbox = {
+    addEventListener(type, fn) {
+      if (type === "fetch") fetchListener = fn;
+    },
+    crypto: globalThis.crypto,
+    fetch: globalThis.fetch,
+    Request,
+    Response,
+    Headers,
+    URL,
+    URLSearchParams,
+    TextEncoder,
+    TextDecoder,
+    ReadableStream,
+    CompressionStream,
+    DecompressionStream,
+    atob,
+    btoa,
+    console,
+    setTimeout,
+    clearTimeout,
+  };
+  sandbox.globalThis = sandbox;
+
+  vm.runInNewContext(code, sandbox);
+  assert.equal(typeof fetchListener, "function");
+
+  let responsePromise;
+  fetchListener({
+    request: new Request("https://edge.example.com/api/font/decrypt?text=%EE%8F%A8%EE%8F%A9&font_id=DNMrHsV173Pd4pgy"),
+    respondWith(p) {
+      responsePromise = p;
+    },
+  });
+
+  const res = await responsePromise;
+  assert.equal(res.status, 200);
+  const body = await res.json();
+  assert.equal(body.code, 0);
+  assert.equal(body.data.decrypted, "D在");
+
+  // Also verify embedded HTML homepage at / for browser Accept header
+  let homePromise;
+  fetchListener({
+    request: new Request("https://edge.example.com/", { headers: { Accept: "text/html" } }),
+    respondWith(p) {
+      homePromise = p;
+    },
+  });
+  const homeRes = await homePromise;
+  assert.equal(homeRes.status, 200);
+  assert.match(homeRes.headers.get("content-type") || "", /text\/html/);
+  const homeHtml = await homeRes.text();
+  assert.ok(homeHtml.includes("一键测试全部接口"));
+  assert.ok(homeHtml.includes("手动重置设备"));
+});

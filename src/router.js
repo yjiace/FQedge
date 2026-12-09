@@ -1,0 +1,322 @@
+// Unified Web API Router for EdgeOne Pages Functions, EdgeOne Edge Functions, and Node dev server.
+
+import { FanqieClient } from "./client.js";
+import { getEnvVar, getSharedDeviceManager } from "./device.js";
+import { decryptFontText, listSupportedFonts } from "./font.js";
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key",
+  "Access-Control-Max-Age": "86400",
+};
+
+function jsonResponse(payload, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      ...CORS_HEADERS,
+      ...extraHeaders,
+    },
+  });
+}
+
+function ok(data, extraHeaders = {}) {
+  return jsonResponse({ code: 0, message: "ok", data }, 200, extraHeaders);
+}
+
+function fail(message, status = 400, code = status) {
+  return jsonResponse({ code, message, data: null }, status);
+}
+
+function checkApiKey(request, url, env) {
+  const configuredKey = getEnvVar(env, "FQ_API_KEY") || getEnvVar(env, "API_KEY");
+  if (!configuredKey) return true;
+
+  const authHeader = request.headers.get("authorization") || "";
+  const bearer = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+  const headerKey = (request.headers.get("x-api-key") || "").trim();
+  const queryKey = (url.searchParams.get("api_key") || "").trim();
+
+  return bearer === configuredKey || headerKey === configuredKey || queryKey === configuredKey;
+}
+
+async function readJsonBody(request) {
+  if (request.method === "GET" || request.method === "HEAD") return {};
+  const ct = request.headers.get("content-type") || "";
+  if (!ct.includes("application/json")) return {};
+  try {
+    return (await request.json()) || {};
+  } catch {
+    throw new Error("请求体不是合法的 JSON");
+  }
+}
+
+export function getApiManifest() {
+  return {
+    name: "FQWeb EdgeOne API",
+    version: "1.0.0",
+    source: "番茄小说助手.js -> EdgeOne Web API",
+    endpoints: [
+      { method: "GET", path: "/api/health", description: "健康检查与设备状态" },
+      { method: "GET", path: "/api/device/info", params: "init=0|1", description: "当前注册设备与完整硬件指纹信息" },
+      { method: "POST", path: "/api/device/refresh", description: "强制重新注册匿名设备与密钥" },
+      { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type, selected_items, raw" },
+      { method: "GET", path: "/api/search/landing", params: "raw", description: "热搜词与搜索推荐" },
+      { method: "GET", path: "/api/book/info", aliases: ["/info"], params: "book_id, with_catalog, raw", description: "书籍详情" },
+      { method: "GET", path: "/api/book/catalog", aliases: ["/catalog"], params: "book_id, raw", description: "书籍目录与分卷" },
+      { method: "GET", path: "/api/chapter/content", aliases: ["/content"], params: "item_id, format=raw|text|both", description: "单章解密正文（小说/漫画）" },
+      { method: "GET/POST", path: "/api/chapter/batch", params: "item_ids(<=30), book_id, format=raw|text|both", description: "批量解密章节正文" },
+      { method: "GET", path: "/api/chapter/info", params: "item_id | item_ids(<=100)", description: "章节元信息" },
+      { method: "GET", path: "/api/audio/tones", params: "book_id", description: "听书可用音色列表" },
+      { method: "GET", path: "/api/audio/playinfo", params: "item_id|item_ids, tone_id", description: "听书播放地址与解密密钥" },
+      { method: "GET", path: "/api/audio/timepoint", params: "item_id, tone_id", description: "听书段落时间戳" },
+      { method: "GET", path: "/api/comic/image", params: "url, key", description: "漫画加密图片代理与 AES-GCM 解密" },
+      { method: "GET/POST", path: "/api/font/decrypt", params: "text, font_id", description: "网页版自定义字体解密" },
+      { method: "GET", path: "/api/book/css", params: "uri | css_map, scope", description: "获取书籍样式表" },
+      { method: "GET", path: "/reading/*", description: "兼容原版 FQWeb 的签名透传代理" },
+    ],
+  };
+}
+
+export async function handleRequest(request, env = {}, options = {}) {
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/\/+$/, "") || "/";
+
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
+
+  // Public info/health check
+  if (path === "/api" || path === "/api/index") {
+    return ok(getApiManifest());
+  }
+
+  const deviceManager = options.deviceManager || getSharedDeviceManager(env, options.fetch);
+  const client = options.client || new FanqieClient(env, options.fetch, deviceManager);
+
+  if (path === "/api/health" || path === "/health") {
+    await deviceManager.hydrateFromCache();
+    return ok({
+      status: "healthy",
+      timestamp: Date.now(),
+      device: deviceManager.getStatus({ includeDetails: false }),
+      fonts: listSupportedFonts(),
+    });
+  }
+
+  // Root homepage HTML (when embedded in standalone Edge Function bundle)
+  if (path === "/") {
+    const html = options.homepageHtml ?? globalThis.__FQ_HOMEPAGE_HTML__;
+    const accept = request.headers.get("accept") || "";
+    const wantJson = url.searchParams.get("format") === "json";
+    if (html && !wantJson && accept.includes("text/html")) {
+      return new Response(html, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/html; charset=utf-8",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+    return ok(getApiManifest());
+  }
+
+  // Optional API Key guard for all functional endpoints
+  if (!checkApiKey(request, url, env)) {
+    return fail("Unauthorized: 缺少或无效的 API Key", 401);
+  }
+
+  const q = (name, fallback = "") => (url.searchParams.get(name) ?? fallback).trim();
+  const isRaw = q("raw") === "1" || q("raw") === "true";
+
+  try {
+    // 1. Search
+    if (path === "/api/search" || path === "/search") {
+      const query = q("query") || q("q") || q("keyword");
+      if (!query) return fail("缺少必填参数 query", 400);
+      const page = parseInt(q("page"), 10);
+      const passbackParam = q("passback");
+      const passback =
+        passbackParam !== ""
+          ? parseInt(passbackParam, 10) || 0
+          : Number.isFinite(page) && page > 1
+            ? (page - 1) * 10
+            : 0;
+      const tabType = parseInt(q("tab_type") || "1", 10) || 1;
+      const selectedItems = q("selected_items");
+
+      const data = await client.search({ query, passback, selectedItems, tabType, raw: isRaw });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=60" });
+    }
+
+    // 2. Search Landing (Hotwords & Recommendations)
+    if (path === "/api/search/landing") {
+      const data = await client.getSearchLanding({ raw: isRaw });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=300" });
+    }
+
+    // 3. Book Info
+    if (path === "/api/book/info" || path === "/info") {
+      const bookId = q("book_id") || q("bookId");
+      if (!bookId) return fail("缺少必填参数 book_id", 400);
+      const withCatalog = q("with_catalog") === "1" || q("with_catalog") === "true";
+      const data = await client.getBookInfo(bookId, { raw: isRaw, withCatalog });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=300" });
+    }
+
+    // 4. Book Catalog
+    if (path === "/api/book/catalog" || path === "/catalog") {
+      const bookId = q("book_id") || q("bookId");
+      if (!bookId) return fail("缺少必填参数 book_id", 400);
+      const data = await client.getCatalog(bookId, { raw: isRaw });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=300" });
+    }
+
+    // 5. Single Chapter Content
+    if (path === "/api/chapter/content" || path === "/content") {
+      const itemId = q("item_id") || q("itemId");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const format = q("format", "raw").toLowerCase();
+      const data = await client.getChapter(itemId, { format, origin: url.origin });
+      return ok(data, { "Cache-Control": "public, max-age=600" });
+    }
+
+    // 6. Batch Chapter Contents (<= 30)
+    if (path === "/api/chapter/batch") {
+      const body = await readJsonBody(request);
+      const itemIds = body.item_ids || q("item_ids") || q("itemIds");
+      if (!itemIds || (Array.isArray(itemIds) && itemIds.length === 0)) {
+        return fail("缺少必填参数 item_ids", 400);
+      }
+      const bookId = String(body.book_id ?? (q("book_id") || "0"));
+      const format = String(body.format ?? q("format", "raw")).toLowerCase();
+      const data = await client.getChapters(itemIds, { bookId, format, origin: url.origin });
+      return ok(data);
+    }
+
+    // 7. Chapter Metadata Info (<= 100)
+    if (path === "/api/chapter/info") {
+      const itemIds = q("item_ids") || q("item_id") || q("itemId");
+      if (!itemIds) return fail("缺少必填参数 item_id 或 item_ids", 400);
+      const list = await client.getChapterInfos(itemIds);
+      const single = !q("item_ids") && !itemIds.includes(",");
+      return ok(single ? list[0] ?? null : list, { "Cache-Control": "public, max-age=300" });
+    }
+
+    // 8. Audiobook Tones
+    if (path === "/api/audio/tones") {
+      const bookId = q("book_id") || q("bookId");
+      if (!bookId) return fail("缺少必填参数 book_id", 400);
+      const data = await client.getBookAvailableTones(bookId);
+      return ok(data, { "Cache-Control": "public, max-age=600" });
+    }
+
+    // 9. Audiobook Play Info (with SpadeA decrypted key)
+    if (path === "/api/audio/playinfo") {
+      const itemIds = q("item_ids") || q("item_id") || q("itemId");
+      const toneId = q("tone_id") || q("toneId");
+      if (!itemIds || !toneId) return fail("缺少必填参数 item_id(s) 或 tone_id", 400);
+      const data = await client.getPlayInfo(itemIds, toneId);
+      return ok(data);
+    }
+
+    // 10. Audiobook Timepoints
+    if (path === "/api/audio/timepoint") {
+      const itemId = q("item_id") || q("itemId");
+      const toneId = q("tone_id") || q("toneId");
+      if (!itemId || !toneId) return fail("缺少必填参数 item_id 或 tone_id", 400);
+      const data = await client.getChapterParagraphTimeTag(itemId, toneId);
+      return ok(data, { "Cache-Control": "public, max-age=600" });
+    }
+
+    // 11. Comic Encrypted Image Proxy & Decrypt
+    if (path === "/api/comic/image") {
+      const targetUrl = q("url");
+      const key = q("key");
+      if (!targetUrl) return fail("缺少必填参数 url", 400);
+      const { buffer, contentType } = await client.fetchComicImage(targetUrl, key);
+      return new Response(buffer, {
+        status: 200,
+        headers: {
+          "Content-Type": contentType,
+          "Cache-Control": "public, max-age=86400",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    // 12. Web Font Cipher Decrypt
+    if (path === "/api/font/decrypt") {
+      const body = await readJsonBody(request);
+      const text = typeof body.text === "string" ? body.text : url.searchParams.get("text") || "";
+      const fontId = String(body.font_id ?? q("font_id", "DNMrHsV173Pd4pgy"));
+      if (!text) return fail("缺少必填参数 text", 400);
+      return ok({
+        font_id: fontId,
+        supported_fonts: listSupportedFonts(),
+        decrypted: decryptFontText(text, fontId),
+      });
+    }
+
+    // 13. Book CSS Fetch & Scope
+    if (path === "/api/book/css") {
+      const uri = q("uri");
+      const cssMap = q("css_map");
+      const scope = q("scope");
+      if (!uri && !cssMap) return fail("缺少必填参数 uri 或 css_map", 400);
+      const css = await client.fetchBookCss({ uri, cssMap, scope });
+      if (q("format") === "json") {
+        return ok({ css });
+      }
+      return new Response(css, {
+        status: 200,
+        headers: {
+          "Content-Type": "text/css; charset=utf-8",
+          "Cache-Control": "public, max-age=86400",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    // 14. Current Device & Fingerprint Info
+    if (path === "/api/device/info") {
+      const shouldInit = q("init") === "1" || q("init") === "true";
+      if (shouldInit) {
+        await deviceManager.ensureDevice();
+        if (!deviceManager.keyInfo?.key) {
+          try {
+            await deviceManager.ensureKeyinfo();
+          } catch {
+            // Keep device info visible even if key registration fails temporarily
+          }
+        }
+      } else {
+        await deviceManager.hydrateFromCache();
+      }
+      return ok(deviceManager.getStatus({ includeDetails: true }));
+    }
+
+    // 15. Force Refresh Device & Key
+    if (path === "/api/device/refresh") {
+      if (request.method !== "POST") {
+        return fail("请使用 POST 方法刷新设备", 405);
+      }
+      await deviceManager.replaceDevice(true);
+      return ok(deviceManager.getStatus({ includeDetails: true }));
+    }
+
+    // 16. Legacy FQWeb /reading/* Signed Proxy
+    if (path.startsWith("/reading/")) {
+      const subPath = path.slice("/reading".length);
+      const upstreamJson = await client.proxyReadingGet(subPath, url.searchParams);
+      return jsonResponse(upstreamJson);
+    }
+
+    return fail(`未找到接口路由: ${path}`, 404);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return fail(message || "服务器内部错误", 502);
+  }
+}

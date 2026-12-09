@@ -1,0 +1,1666 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FQWeb EdgeOne 控制台 · 设备指纹监控与全接口测试</title>
+  <style>
+    :root {
+      --bg: #0b1120;
+      --surface: #111827;
+      --card: #1e293b;
+      --card-soft: #162032;
+      --border: #334155;
+      --border-soft: rgba(148, 163, 184, 0.16);
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #ff5f00;
+      --accent-hover: #ff7a29;
+      --blue: #3b82f6;
+      --ok: #22c55e;
+      --ok-bg: rgba(34, 197, 94, 0.14);
+      --err: #ef4444;
+      --err-bg: rgba(239, 68, 68, 0.14);
+      --warn: #f59e0b;
+      --warn-bg: rgba(245, 158, 11, 0.14);
+      --code-bg: #090e1a;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: radial-gradient(circle at top right, rgba(255, 95, 0, 0.08), transparent 36%), var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap {
+      max-width: 1200px;
+      margin: 0 auto;
+      padding: 24px 20px 64px;
+    }
+
+    /* Header */
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 22px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 22px;
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 2px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--muted);
+    }
+    .pill.orange {
+      background: rgba(255, 95, 0, 0.16);
+      color: #ff944d;
+      border-color: rgba(255, 95, 0, 0.35);
+    }
+    .pill.ok {
+      background: var(--ok-bg);
+      color: #4ade80;
+      border-color: rgba(34, 197, 94, 0.35);
+    }
+    .pill.err {
+      background: var(--err-bg);
+      color: #f87171;
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+    .pill.warn {
+      background: var(--warn-bg);
+      color: #fbbf24;
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+      display: inline-block;
+    }
+    .sub { color: var(--muted); font-size: 13px; }
+    .header-right {
+      display: flex;
+      align-items: flex-end;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    /* Buttons & Inputs */
+    label {
+      display: block;
+      font-size: 12px;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    input, select, textarea {
+      width: 100%;
+      padding: 8px 11px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--code-bg);
+      color: var(--text);
+      font-size: 13px;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    input:focus, select:focus, textarea:focus {
+      border-color: var(--accent);
+    }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      border: 1px solid transparent;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, opacity 0.15s;
+    }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+    }
+    .btn-primary:hover:not(:disabled) { background: var(--accent-hover); }
+    .btn-secondary {
+      background: var(--card-soft);
+      border-color: var(--border);
+      color: var(--text);
+    }
+    .btn-secondary:hover:not(:disabled) { border-color: #64748b; background: #1e293b; }
+    .btn-danger {
+      background: rgba(239, 68, 68, 0.16);
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fca5a5;
+    }
+    .btn-danger:hover:not(:disabled) {
+      background: rgba(239, 68, 68, 0.28);
+      color: #fff;
+    }
+    .btn-sm {
+      padding: 5px 10px;
+      font-size: 12px;
+      border-radius: 6px;
+    }
+
+    /* Cards */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 18px 20px;
+      margin-bottom: 20px;
+    }
+    .card-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 16px;
+    }
+    .card-title {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .btn-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
+    /* Device Summary Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .kpi {
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .kpi-label {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 3px;
+    }
+    .kpi-val {
+      font-size: 13px;
+      font-weight: 600;
+      font-family: var(--mono);
+      word-break: break-all;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+    }
+    .copy-mini {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .copy-mini:hover { color: var(--text); border-color: var(--accent); }
+
+    /* Fingerprint Box */
+    .fp-section {
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 12px 14px;
+    }
+    .fp-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 10px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #cbd5e1;
+    }
+    .fp-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+      gap: 8px 14px;
+    }
+    .fp-item {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      padding: 6px 8px;
+      border-radius: 6px;
+      background: rgba(30, 41, 59, 0.45);
+    }
+    .fp-k {
+      font-size: 11px;
+      color: var(--muted);
+    }
+    .fp-v {
+      font-size: 12px;
+      font-family: var(--mono);
+      color: #e2e8f0;
+      word-break: break-all;
+    }
+
+    /* Tabs */
+    .tabs {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 10px;
+    }
+    .tab-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--muted);
+      padding: 8px 16px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .tab-btn:hover { color: var(--text); background: rgba(148, 163, 184, 0.08); }
+    .tab-btn.active {
+      background: rgba(255, 95, 0, 0.14);
+      border-color: rgba(255, 95, 0, 0.4);
+      color: #ff944d;
+    }
+    .tab-pane { display: none; }
+    .tab-pane.active { display: block; }
+
+    /* Test Config Bar */
+    .config-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      padding: 12px;
+      margin-bottom: 14px;
+    }
+
+    /* Progress & Summary */
+    .summary-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 14px;
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      margin-bottom: 12px;
+      font-size: 13px;
+    }
+    .stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 14px;
+      align-items: center;
+    }
+    .stat-ok { color: #4ade80; font-weight: 700; }
+    .stat-err { color: #f87171; font-weight: 700; }
+    .stat-skip { color: #fbbf24; font-weight: 700; }
+    .progress-track {
+      width: 100%;
+      height: 6px;
+      background: rgba(148, 163, 184, 0.14);
+      border-radius: 999px;
+      overflow: hidden;
+      margin-bottom: 14px;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, var(--accent), #22c55e);
+      transition: width 0.25s ease;
+    }
+
+    /* Suite Rows */
+    .suite-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .suite-row {
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 10px;
+      overflow: hidden;
+      transition: border-color 0.15s;
+    }
+    .suite-row.pass { border-color: rgba(34, 197, 94, 0.35); }
+    .suite-row.fail { border-color: rgba(239, 68, 68, 0.45); }
+    .suite-row.running { border-color: rgba(255, 95, 0, 0.55); }
+    .suite-head {
+      display: grid;
+      grid-template-columns: 78px 60px minmax(180px, 240px) 1fr auto;
+      align-items: center;
+      gap: 10px;
+      padding: 10px 12px;
+      cursor: pointer;
+    }
+    @media (max-width: 860px) {
+      .suite-head {
+        grid-template-columns: auto auto 1fr;
+      }
+      .suite-summary, .suite-actions {
+        grid-column: 1 / -1;
+      }
+    }
+    .suite-head:hover { background: rgba(255, 255, 255, 0.02); }
+    .method-tag {
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--mono);
+      text-align: center;
+      padding: 2px 6px;
+      border-radius: 5px;
+      background: rgba(34, 197, 94, 0.16);
+      color: #4ade80;
+    }
+    .method-tag.post {
+      background: rgba(59, 130, 246, 0.2);
+      color: #60a5fa;
+    }
+    .suite-path {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #e2e8f0;
+      font-weight: 600;
+      word-break: break-all;
+    }
+    .suite-name {
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .suite-summary {
+      font-size: 12px;
+      color: #cbd5e1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .suite-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      justify-content: flex-end;
+    }
+    .latency {
+      font-family: var(--mono);
+      font-size: 11px;
+      color: var(--muted);
+      min-width: 54px;
+      text-align: right;
+    }
+    .suite-detail {
+      display: none;
+      border-top: 1px solid var(--border-soft);
+      padding: 12px;
+      background: rgba(15, 23, 42, 0.7);
+    }
+    .suite-row.open .suite-detail { display: block; }
+    .req-line {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: #93c5fd;
+      word-break: break-all;
+      margin-bottom: 8px;
+    }
+    pre {
+      margin: 0;
+      padding: 12px;
+      background: #060a13;
+      border: 1px solid var(--border-soft);
+      border-radius: 8px;
+      overflow: auto;
+      max-height: 360px;
+      font-size: 12px;
+      font-family: var(--mono);
+      white-space: pre-wrap;
+      word-break: break-word;
+      color: #e2e8f0;
+    }
+    .img-preview {
+      max-width: 240px;
+      max-height: 240px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: block;
+      margin-top: 8px;
+    }
+
+    /* Single Debugger */
+    .debug-grid {
+      display: grid;
+      grid-template-columns: 320px 1fr;
+      gap: 16px;
+      align-items: start;
+    }
+    @media (max-width: 860px) {
+      .debug-grid { grid-template-columns: 1fr; }
+    }
+    .ep-list {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      max-height: 560px;
+      overflow-y: auto;
+    }
+    .ep-item {
+      width: 100%;
+      text-align: left;
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      padding: 8px 10px;
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .ep-item:hover, .ep-item.active {
+      border-color: var(--accent);
+      background: rgba(255, 95, 0, 0.1);
+    }
+    .ep-item .desc {
+      margin-left: auto;
+      color: var(--muted);
+      font-size: 11px;
+    }
+
+    /* Toast */
+    .toast {
+      position: fixed;
+      left: 50%;
+      bottom: 28px;
+      transform: translateX(-50%) translateY(20px);
+      background: rgba(15, 23, 42, 0.96);
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 10px 18px;
+      border-radius: 10px;
+      font-size: 13px;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 9999;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="brand">
+        <h1>
+          FQWeb EdgeOne 控制台
+          <span class="pill orange">EdgeOne Serverless</span>
+          <span class="pill" id="serviceBadge"><span class="dot"></span>检测中…</span>
+        </h1>
+        <div class="sub">实时查看当前注册设备与硬件指纹、一键巡检全部接口可用性、支持手动重置虚拟硬件与单接口调试</div>
+      </div>
+      <div class="header-right">
+        <div style="min-width: 240px;">
+          <label for="apiKeyInput">可选 API Key（若已配置 FQ_API_KEY）</label>
+          <input id="apiKeyInput" type="password" placeholder="留空则不携带 X-API-Key" />
+        </div>
+      </div>
+    </header>
+
+    <!-- Device & Fingerprint Panel -->
+    <section class="card" id="deviceCard">
+      <div class="card-head">
+        <h2 class="card-title">
+          当前注册设备与硬件指纹
+          <span class="pill" id="deviceSourceBadge">未加载</span>
+          <span class="pill" id="kvBadge">KV: -</span>
+        </h2>
+        <div class="btn-group">
+          <button class="btn btn-secondary btn-sm" id="btnRefreshInfo">刷新状态</button>
+          <button class="btn btn-secondary btn-sm" id="btnInitDevice">初始化 / 注册设备</button>
+          <button class="btn btn-danger btn-sm" id="btnResetDevice">手动重置设备</button>
+        </div>
+      </div>
+
+      <div class="kpi-grid" id="deviceKpis">
+        <div class="kpi">
+          <div class="kpi-label">Device ID</div>
+          <div class="kpi-val" id="kpiDeviceId">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Install ID</div>
+          <div class="kpi-val" id="kpiInstallId">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">解密密钥状态 / keyver</div>
+          <div class="kpi-val" id="kpiKey">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">特权过期时间</div>
+          <div class="kpi-val" id="kpiVip">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">品牌 / 机型</div>
+          <div class="kpi-val" id="kpiModel">-</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">注册时间</div>
+          <div class="kpi-val" id="kpiRegTime">-</div>
+        </div>
+      </div>
+
+      <div class="fp-section">
+        <div class="fp-head">
+          <span>硬件指纹详情（用于设备注册与协议签名）</span>
+          <span class="sub" id="fpHint">点击“初始化 / 注册设备”或“手动重置设备”可生成全新随机指纹</span>
+        </div>
+        <div class="fp-grid" id="fingerprintGrid">
+          <div class="sub">正在加载设备与指纹信息…</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Main Workbench Card -->
+    <section class="card">
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="suite">一键全接口测试（批量巡检）</button>
+        <button class="tab-btn" data-tab="single">单接口自定义调试</button>
+      </div>
+
+      <!-- Tab 1: Full API Batch Suite -->
+      <div class="tab-pane active" id="tab-suite">
+        <div class="card-head" style="margin-bottom: 12px;">
+          <div>
+            <div style="font-size: 14px; font-weight: 600;">默认测试参数（留空项将在执行过程中自动从上游结果联动提取）</div>
+            <div class="sub">按依赖顺序自动检测全部 17 个只读/功能接口，并将所有接口状态、耗时与响应结果完整罗列</div>
+          </div>
+          <div class="btn-group">
+            <button class="btn btn-primary" id="btnRunAll">▶ 一键测试全部接口</button>
+            <button class="btn btn-secondary" id="btnStopAll" disabled>停止</button>
+            <button class="btn btn-secondary btn-sm" id="btnExpandAll">展开全部</button>
+            <button class="btn btn-secondary btn-sm" id="btnCollapseAll">折叠全部</button>
+          </div>
+        </div>
+
+        <div class="config-grid">
+          <div>
+            <label for="cfgQuery">搜索关键词 (query)</label>
+            <input id="cfgQuery" value="十日终焉" />
+          </div>
+          <div>
+            <label for="cfgBookId">测试书籍 ID (book_id)</label>
+            <input id="cfgBookId" value="7143038691944959011" />
+          </div>
+          <div>
+            <label for="cfgItemId">章节 ID (可选，留空自动提取)</label>
+            <input id="cfgItemId" placeholder="自动从目录结果获取首章" />
+          </div>
+          <div>
+            <label for="cfgToneId">听书音色 ID (可选，留空自动提取)</label>
+            <input id="cfgToneId" placeholder="自动从音色列表获取" />
+          </div>
+          <div>
+            <label for="cfgFontText">字体解密测试密文</label>
+            <input id="cfgFontText" value="&#xe3e8;&#xe3e9;&#xe3ea;" />
+          </div>
+        </div>
+
+        <div class="summary-bar">
+          <div class="stats">
+            <span>总计：<strong id="statTotal">17</strong></span>
+            <span>通过：<span class="stat-ok" id="statPass">0</span></span>
+            <span>失败：<span class="stat-err" id="statFail">0</span></span>
+            <span>跳过：<span class="stat-skip" id="statSkip">0</span></span>
+            <span>状态：<strong id="statState">待测试</strong></span>
+          </div>
+          <div class="sub" id="statElapsed">总耗时：-</div>
+        </div>
+        <div class="progress-track"><div class="progress-fill" id="progressFill"></div></div>
+
+        <div class="suite-list" id="suiteList"></div>
+      </div>
+
+      <!-- Tab 2: Single Endpoint Debugger -->
+      <div class="tab-pane" id="tab-single">
+        <div class="debug-grid">
+          <div class="ep-list" id="singleEpList"></div>
+          <div>
+            <div class="card-head" style="margin-bottom: 10px;">
+              <h3 style="margin:0;font-size:15px;" id="singleTitle">接口调试</h3>
+              <button class="btn btn-primary btn-sm" id="btnSendSingle">发送请求</button>
+            </div>
+            <div class="req-line" id="singlePreviewUrl"></div>
+            <div id="singleParams" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:10px;margin-bottom:14px;"></div>
+            <div style="display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:6px;">
+              <span id="singleStatus">等待请求…</span>
+              <span id="singleLatency"></span>
+            </div>
+            <div id="singleImageWrap"></div>
+            <pre id="singleOutput">{}</pre>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    // -------------------- Shared Helpers --------------------
+    const apiKeyInput = document.getElementById("apiKeyInput");
+    apiKeyInput.value = sessionStorage.getItem("fq_api_key") || "";
+    apiKeyInput.addEventListener("input", () => {
+      sessionStorage.setItem("fq_api_key", apiKeyInput.value.trim());
+    });
+
+    function getAuthHeaders(extra = {}) {
+      const headers = { ...extra };
+      const key = apiKeyInput.value.trim();
+      if (key) headers["X-API-Key"] = key;
+      return headers;
+    }
+
+    let toastTimer = null;
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.remove("show"), 2800);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function fmtTime(ts) {
+      if (!ts) return "-";
+      const d = new Date(Number(ts));
+      if (Number.isNaN(d.getTime())) return String(ts);
+      const p = (n) => String(n).padStart(2, "0");
+      return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+    }
+
+    async function copyText(text) {
+      try {
+        await navigator.clipboard.writeText(text);
+        showToast("已复制到剪贴板");
+      } catch {
+        showToast("复制失败，请手动选中复制");
+      }
+    }
+
+    // -------------------- Device & Fingerprint Panel --------------------
+    const SOURCE_LABELS = {
+      auto_registered: { text: "自动注册", cls: "ok" },
+      env: { text: "环境变量固定", cls: "orange" },
+      default_fallback: { text: "内置兜底设备", cls: "warn" },
+      none: { text: "尚未初始化", cls: "" },
+    };
+
+    function renderCopyable(el, value, fallback = "-") {
+      if (!value) {
+        el.textContent = fallback;
+        return;
+      }
+      el.innerHTML = `<span>${escapeHtml(value)}</span><button class="copy-mini" type="button">复制</button>`;
+      el.querySelector("button").addEventListener("click", () => copyText(value));
+    }
+
+    function renderDeviceStatus(dev) {
+      const badge = document.getElementById("deviceSourceBadge");
+      const kvBadge = document.getElementById("kvBadge");
+      const src = SOURCE_LABELS[dev?.source] || SOURCE_LABELS.none;
+      badge.className = `pill ${src.cls}`;
+      badge.innerHTML = `<span class="dot"></span>${src.text}`;
+
+      kvBadge.className = `pill ${dev?.kv_enabled ? "ok" : "warn"}`;
+      kvBadge.textContent = dev?.kv_enabled ? "KV: 已绑定 (FQ_KV)" : "KV: 未绑定 (内存模式)";
+
+      renderCopyable(document.getElementById("kpiDeviceId"), dev?.device_id || dev?.device_id_masked, "未初始化");
+      renderCopyable(document.getElementById("kpiInstallId"), dev?.install_id || dev?.install_id_masked, "未初始化");
+
+      const keyEl = document.getElementById("kpiKey");
+      if (dev?.has_key) {
+        keyEl.innerHTML = `<span style="color:#4ade80">已就绪</span><span style="color:var(--muted)">v${escapeHtml(dev.keyver ?? "?")}</span>`;
+      } else {
+        keyEl.innerHTML = `<span style="color:#fbbf24">未加载 / 按需获取</span>`;
+      }
+
+      document.getElementById("kpiVip").textContent = dev?.vip_expire_time || "-";
+      document.getElementById("kpiModel").textContent =
+        dev?.device_brand || dev?.device_type
+          ? `${dev.device_brand || "-"} / ${dev.device_type || "-"}`
+          : "-";
+      document.getElementById("kpiRegTime").textContent = fmtTime(dev?.registered_at);
+
+      const fpGrid = document.getElementById("fingerprintGrid");
+      const fpHint = document.getElementById("fpHint");
+      const fp = dev?.fingerprint;
+
+      if (!dev?.initialized) {
+        fpHint.textContent = "当前尚未注册设备，点击上方“初始化 / 注册设备”或运行接口测试将自动注册";
+        fpGrid.innerHTML = `<div class="sub">暂无已注册设备。首次调用上游接口或点击“初始化 / 注册设备”后将在此展示完整虚拟硬件指纹。</div>`;
+        return;
+      }
+
+      if (!fp) {
+        fpHint.textContent =
+          dev.source === "env"
+            ? "当前使用环境变量手动固定设备（不含随机注册指纹）"
+            : dev.source === "default_fallback"
+              ? "当前处于内置默认兜底设备，可点击“手动重置设备”尝试重新注册"
+              : "缓存设备未记录完整指纹，点击“手动重置设备”可生成完整硬件指纹";
+        fpGrid.innerHTML = `
+          <div class="fp-item"><span class="fp-k">设备型号 (device_type)</span><span class="fp-v">${escapeHtml(dev.device_type || "-")}</span></div>
+          <div class="fp-item"><span class="fp-k">设备品牌 (device_brand)</span><span class="fp-v">${escapeHtml(dev.device_brand || "-")}</span></div>
+          <div class="fp-item"><span class="fp-k">客户端版本</span><span class="fp-v">com.dragon.read / 7.0.1.32 (70132)</span></div>
+          <div class="fp-item"><span class="fp-k">应用 ID / 渠道</span><span class="fp-v">aid=1967 / channel=43536163a</span></div>
+        `;
+        return;
+      }
+
+      fpHint.textContent = `注册于 ${fmtTime(dev.registered_at)} · 每次手动重置都会重新生成全新随机硬件指纹`;
+      const fields = [
+        ["品牌 / 制造商", `${fp.device_brand || "-"} / ${fp.device_manufacturer || "-"}`],
+        ["设备型号 (device_model)", fp.device_model || "-"],
+        ["操作系统 (OS / API)", `${fp.os || "Android"} ${fp.os_version || "-"} (API ${fp.os_api || "-"})`],
+        ["CPU 架构 / 分辨率 / DPI", `${fp.cpu_abi || "-"} · ${fp.resolution || "-"} · ${fp.density_dpi || "-"}dpi`],
+        ["ROM 标识 / Build", `${fp.rom || "-"} / ${fp.release_build || "-"}`],
+        ["ROM 版本 (rom_version)", fp.rom_version || "-"],
+        ["CDID", fp.cdid || "-"],
+        ["OpenUDID", fp.openudid || "-"],
+        ["ClientUDID", fp.clientudid || "-"],
+        ["Request ID (req_id)", fp.req_id || "-"],
+        ["签名哈希 (sig_hash)", fp.sig_hash || "-"],
+        ["IPv6 列表", Array.isArray(fp.ipv6_list) ? fp.ipv6_list.join(" , ") : "-"],
+        ["模拟首次安装时间", fmtTime(fp.apk_first_install_time)],
+        ["客户端标识", "com.dragon.read · aid=1967 · 7.0.1.32"],
+      ];
+
+      fpGrid.innerHTML = fields
+        .map(
+          ([k, v]) =>
+            `<div class="fp-item"><span class="fp-k">${escapeHtml(k)}</span><span class="fp-v">${escapeHtml(v)}</span></div>`
+        )
+        .join("");
+    }
+
+    async function loadDeviceInfo(init = false) {
+      const serviceBadge = document.getElementById("serviceBadge");
+      try {
+        const healthRes = await fetch("/api/health");
+        const healthJson = await healthRes.json();
+        if (healthRes.ok && healthJson.code === 0) {
+          serviceBadge.className = "pill ok";
+          serviceBadge.innerHTML = `<span class="dot"></span>服务正常`;
+        } else {
+          serviceBadge.className = "pill err";
+          serviceBadge.innerHTML = `<span class="dot"></span>服务异常`;
+        }
+
+        const url = init ? "/api/device/info?init=1" : "/api/device/info";
+        const res = await fetch(url, { headers: getAuthHeaders() });
+        const json = await res.json();
+        if (res.status === 401) {
+          renderDeviceStatus(healthJson?.data?.device || {});
+          showToast("已开启 API Key 鉴权，请在右上角填写 FQ_API_KEY 查看完整设备信息");
+          return;
+        }
+        if (res.ok && json.code === 0) {
+          renderDeviceStatus(json.data);
+          if (init) showToast("设备信息已加载 / 初始化完成");
+        } else {
+          renderDeviceStatus(healthJson?.data?.device || {});
+          showToast(`获取设备状态失败：${json.message || res.status}`);
+        }
+      } catch (err) {
+        serviceBadge.className = "pill err";
+        serviceBadge.innerHTML = `<span class="dot"></span>连接失败`;
+        showToast(`请求失败：${err.message || err}`);
+      }
+    }
+
+    document.getElementById("btnRefreshInfo").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      await loadDeviceInfo(false);
+      btn.disabled = false;
+      showToast("状态已刷新");
+    });
+
+    document.getElementById("btnInitDevice").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "初始化中…";
+      await loadDeviceInfo(true);
+      btn.textContent = old;
+      btn.disabled = false;
+    });
+
+    document.getElementById("btnResetDevice").addEventListener("click", async (e) => {
+      if (!confirm("确认手动重置当前设备？将丢弃旧设备与密钥缓存，并向番茄上游重新注册一套全新虚拟硬件指纹。")) {
+        return;
+      }
+      const btn = e.currentTarget;
+      const old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "正在重置注册…";
+      try {
+        const res = await fetch("/api/device/refresh", {
+          method: "POST",
+          headers: getAuthHeaders(),
+        });
+        const json = await res.json();
+        if (res.ok && json.code === 0) {
+          renderDeviceStatus(json.data);
+          showToast(`重置成功！新设备：${json.data.device_brand || ""} ${json.data.device_type || ""} (${json.data.device_id_masked || ""})`);
+        } else {
+          showToast(`重置失败：${json.message || "HTTP " + res.status}`);
+        }
+      } catch (err) {
+        showToast(`重置异常：${err.message || err}`);
+      } finally {
+        btn.textContent = old;
+        btn.disabled = false;
+      }
+    });
+
+    // -------------------- Tabs --------------------
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === `tab-${target}`));
+      });
+    });
+
+    // -------------------- Full API Test Suite --------------------
+    const suiteCtx = {
+      bookId: "",
+      itemIds: [],
+      toneId: "",
+      coverUrl: "",
+      cssMap: "",
+    };
+
+    function getBaseCfg() {
+      return {
+        query: document.getElementById("cfgQuery").value.trim() || "十日终焉",
+        bookId: document.getElementById("cfgBookId").value.trim() || suiteCtx.bookId || "7143038691944959011",
+        itemId: document.getElementById("cfgItemId").value.trim() || suiteCtx.itemIds[0] || "",
+        itemIds: document.getElementById("cfgItemId").value.trim()
+          ? document.getElementById("cfgItemId").value.trim().split(",").map((s) => s.trim()).filter(Boolean)
+          : suiteCtx.itemIds.slice(0, 2),
+        toneId: document.getElementById("cfgToneId").value.trim() || suiteCtx.toneId || "",
+        fontText: document.getElementById("cfgFontText").value || "\ue3e8\ue3e9\ue3ea",
+      };
+    }
+
+    const SUITE_CASES = [
+      {
+        id: "manifest",
+        method: "GET",
+        path: "/api",
+        name: "接口清单",
+        build: () => ({ url: "/api" }),
+        check: (j) => {
+          const count = j?.data?.endpoints?.length || 0;
+          return { ok: j?.code === 0 && count > 0, summary: `返回 ${count} 个接口定义` };
+        },
+      },
+      {
+        id: "health",
+        method: "GET",
+        path: "/api/health",
+        name: "健康检查",
+        build: () => ({ url: "/api/health" }),
+        check: (j) => ({
+          ok: j?.code === 0 && j?.data?.status === "healthy",
+          summary: `状态 healthy · KV=${j?.data?.device?.kv_enabled ? "已绑定" : "内存"}`,
+        }),
+      },
+      {
+        id: "device_info",
+        method: "GET",
+        path: "/api/device/info",
+        name: "设备与指纹",
+        build: () => ({ url: "/api/device/info?init=1" }),
+        check: (j) => {
+          if (j?.code === 0 && j?.data) renderDeviceStatus(j.data);
+          const d = j?.data;
+          return {
+            ok: j?.code === 0 && Boolean(d?.initialized),
+            summary: d?.initialized
+              ? `${d.device_brand || ""} ${d.device_type || ""} · ${d.device_id_masked || ""} · keyver=${d.keyver ?? "-"}`
+              : "设备未初始化",
+          };
+        },
+      },
+      {
+        id: "search",
+        method: "GET",
+        path: "/api/search",
+        name: "关键词搜索",
+        build: () => {
+          const c = getBaseCfg();
+          return { url: `/api/search?query=${encodeURIComponent(c.query)}&tab_type=1` };
+        },
+        check: (j) => {
+          const books = j?.data?.books || [];
+          if (books[0]?.book_id && !document.getElementById("cfgBookId").value.trim()) {
+            suiteCtx.bookId = books[0].book_id;
+          }
+          if (books[0]?.cover_url && !suiteCtx.coverUrl) {
+            suiteCtx.coverUrl = books[0].cover_url;
+          }
+          return {
+            ok: j?.code === 0 && books.length > 0,
+            summary: books.length ? `命中 ${books.length} 本，首本《${books[0].title}》` : "未返回书籍结果",
+          };
+        },
+      },
+      {
+        id: "landing",
+        method: "GET",
+        path: "/api/search/landing",
+        name: "热搜与推荐",
+        build: () => ({ url: "/api/search/landing" }),
+        check: (j) => {
+          const list = Array.isArray(j?.data) ? j.data : [];
+          return {
+            ok: j?.code === 0 && list.length > 0,
+            summary: `返回 ${list.length} 个推荐分组`,
+          };
+        },
+      },
+      {
+        id: "book_info",
+        method: "GET",
+        path: "/api/book/info",
+        name: "书籍详情",
+        build: () => {
+          const c = getBaseCfg();
+          return { url: `/api/book/info?book_id=${encodeURIComponent(c.bookId)}` };
+        },
+        check: (j) => {
+          const d = j?.data;
+          if (d?.cover_url) suiteCtx.coverUrl = d.cover_url;
+          return {
+            ok: j?.code === 0 && Boolean(d?.book_id),
+            summary: d?.title ? `《${d.title}》 · ${d.author || "-"} · ${d.status || "-"}` : "未获取到书籍详情",
+          };
+        },
+      },
+      {
+        id: "catalog",
+        method: "GET",
+        path: "/api/book/catalog",
+        name: "书籍目录",
+        build: () => {
+          const c = getBaseCfg();
+          return { url: `/api/book/catalog?book_id=${encodeURIComponent(c.bookId)}` };
+        },
+        check: (j) => {
+          const ids = j?.data?.all_item_ids || [];
+          if (ids.length > 0) suiteCtx.itemIds = ids.slice(0, 3);
+          return {
+            ok: j?.code === 0 && ids.length > 0,
+            summary: ids.length
+              ? `共 ${j.data.total_chapters || ids.length} 章，已提取 item_id=${ids[0]}`
+              : "目录为空",
+          };
+        },
+      },
+      {
+        id: "chapter_info",
+        method: "GET",
+        path: "/api/chapter/info",
+        name: "章节元信息",
+        build: () => {
+          const c = getBaseCfg();
+          if (!c.itemIds.length) return { skip: "缺少 item_id（请先运行目录测试或手动填写章节 ID）" };
+          return { url: `/api/chapter/info?item_ids=${encodeURIComponent(c.itemIds.join(","))}` };
+        },
+        check: (j) => {
+          const list = Array.isArray(j?.data) ? j.data : j?.data ? [j.data] : [];
+          return {
+            ok: j?.code === 0 && list.length > 0,
+            summary: list.length ? `获取到 ${list.length} 章元信息（${list[0].title || list[0].item_id}）` : "无元信息",
+          };
+        },
+      },
+      {
+        id: "chapter_content",
+        method: "GET",
+        path: "/api/chapter/content",
+        name: "单章解密正文",
+        build: () => {
+          const c = getBaseCfg();
+          if (!c.itemId) return { skip: "缺少 item_id（请先运行目录测试或手动填写章节 ID）" };
+          return { url: `/api/chapter/content?item_id=${encodeURIComponent(c.itemId)}&format=both` };
+        },
+        check: (j) => {
+          const d = j?.data;
+          if (d?.novel_data?.css_map) suiteCtx.cssMap = d.novel_data.css_map;
+          const textLen = typeof d?.text === "string" ? d.text.length : 0;
+          const htmlLen = typeof d?.content === "string" ? d.content.length : 0;
+          const comicCount = d?.comic?.images?.length || 0;
+          const ok = j?.code === 0 && (textLen > 0 || htmlLen > 0 || comicCount > 0);
+          return {
+            ok,
+            summary: comicCount
+              ? `漫画章节 · ${comicCount} 页`
+              : `小说解密成功 · 纯文本 ${textLen} 字 / HTML ${htmlLen} 字符`,
+          };
+        },
+      },
+      {
+        id: "chapter_batch",
+        method: "POST",
+        path: "/api/chapter/batch",
+        name: "批量解密正文",
+        build: () => {
+          const c = getBaseCfg();
+          if (!c.itemIds.length) return { skip: "缺少 item_ids（请先运行目录测试或手动填写章节 ID）" };
+          return {
+            url: "/api/chapter/batch",
+            method: "POST",
+            body: JSON.stringify({ item_ids: c.itemIds, book_id: c.bookId, format: "text" }),
+            headers: { "Content-Type": "application/json" },
+          };
+        },
+        check: (j) => {
+          const entries = j?.data && typeof j.data === "object" ? Object.values(j.data) : [];
+          const okCount = entries.filter((x) => !x?.error && x?.content).length;
+          return {
+            ok: j?.code === 0 && okCount > 0,
+            summary: `批量解密成功 ${okCount}/${entries.length} 章`,
+          };
+        },
+      },
+      {
+        id: "audio_tones",
+        method: "GET",
+        path: "/api/audio/tones",
+        name: "听书音色列表",
+        build: () => {
+          const c = getBaseCfg();
+          return { url: `/api/audio/tones?book_id=${encodeURIComponent(c.bookId)}` };
+        },
+        check: (j) => {
+          const tones = Array.isArray(j?.data) ? j.data : [];
+          if (tones[0]?.id != null) suiteCtx.toneId = String(tones[0].id);
+          return {
+            ok: j?.code === 0 && tones.length > 0,
+            summary: tones.length ? `可用音色 ${tones.length} 个（首个：${tones[0].name} id=${tones[0].id}）` : "无可用音色",
+          };
+        },
+      },
+      {
+        id: "audio_playinfo",
+        method: "GET",
+        path: "/api/audio/playinfo",
+        name: "听书播放地址",
+        build: () => {
+          const c = getBaseCfg();
+          if (!c.itemId || !c.toneId) return { skip: "缺少 item_id 或 tone_id（依赖目录与音色接口）" };
+          return {
+            url: `/api/audio/playinfo?item_id=${encodeURIComponent(c.itemId)}&tone_id=${encodeURIComponent(c.toneId)}`,
+          };
+        },
+        check: (j) => {
+          const list = Array.isArray(j?.data) ? j.data : [];
+          const first = list[0];
+          const urlCount = first?.urls?.length || 0;
+          return {
+            ok: j?.code === 0 && urlCount > 0,
+            summary: urlCount
+              ? `返回 ${urlCount} 条音频地址 · 加密=${first.is_encrypt ? "是(已解密SpadeA)" : "否"}`
+              : "未返回音频地址",
+          };
+        },
+      },
+      {
+        id: "audio_timepoint",
+        method: "GET",
+        path: "/api/audio/timepoint",
+        name: "听书时间戳",
+        build: () => {
+          const c = getBaseCfg();
+          if (!c.itemId || !c.toneId) return { skip: "缺少 item_id 或 tone_id（依赖目录与音色接口）" };
+          return {
+            url: `/api/audio/timepoint?item_id=${encodeURIComponent(c.itemId)}&tone_id=${encodeURIComponent(c.toneId)}`,
+          };
+        },
+        check: (j) => {
+          const pts = Array.isArray(j?.data) ? j.data : [];
+          return {
+            ok: j?.code === 0 && pts.length > 0,
+            summary: pts.length ? `返回 ${pts.length} 条段落时间点` : "无时间点数据",
+          };
+        },
+      },
+      {
+        id: "font_decrypt",
+        method: "GET",
+        path: "/api/font/decrypt",
+        name: "网页字体解密",
+        build: () => {
+          const c = getBaseCfg();
+          return {
+            url: `/api/font/decrypt?text=${encodeURIComponent(c.fontText)}&font_id=DNMrHsV173Pd4pgy`,
+          };
+        },
+        check: (j) => {
+          const dec = j?.data?.decrypted || "";
+          return {
+            ok: j?.code === 0 && dec.length > 0,
+            summary: `解密结果：“${dec}”`,
+          };
+        },
+      },
+      {
+        id: "book_css",
+        method: "GET",
+        path: "/api/book/css",
+        name: "书籍样式表",
+        build: () => {
+          if (suiteCtx.cssMap) {
+            return {
+              url: `/api/book/css?css_map=${encodeURIComponent(suiteCtx.cssMap)}&scope=%23reader&format=json`,
+            };
+          }
+          return { skip: "当前测试章节不含 css_map（出版书/特殊排版书会返回样式表）" };
+        },
+        check: (j) => ({
+          ok: j?.code === 0,
+          summary: `获取到 CSS 长度 ${j?.data?.css?.length ?? 0} 字符`,
+        }),
+      },
+      {
+        id: "comic_image",
+        method: "GET",
+        path: "/api/comic/image",
+        name: "图片解密代理",
+        isBinaryImage: true,
+        build: () => {
+          if (!suiteCtx.coverUrl) return { skip: "暂无可测试官方 CDN 图片 URL（依赖书籍详情/搜索结果）" };
+          return { url: `/api/comic/image?url=${encodeURIComponent(suiteCtx.coverUrl)}` };
+        },
+        checkBinary: (blob, res) => ({
+          ok: res.ok && blob.size > 0 && (res.headers.get("content-type") || "").startsWith("image/"),
+          summary: `代理返回 ${res.headers.get("content-type")} · ${(blob.size / 1024).toFixed(1)} KB`,
+        }),
+      },
+      {
+        id: "reading_proxy",
+        method: "GET",
+        path: "/reading/bookapi/bookmall/cell/change/v1/",
+        name: "原FQWeb透传",
+        build: () => ({
+          url: "/reading/bookapi/bookmall/cell/change/v1/?change_type=0&selected_items=&tab_type=8&cell_id=6952850996422770718&version_tag=video_first_v1",
+        }),
+        check: (j) => ({
+          ok: j && typeof j === "object" && (j.code === 0 || j.data !== undefined),
+          summary: j?.code === 0 ? "透传上游成功 (code=0)" : `上游返回 code=${j?.code ?? "unknown"}`,
+        }),
+      },
+    ];
+
+    const suiteState = new Map();
+    const suiteListEl = document.getElementById("suiteList");
+
+    function renderSuiteSkeleton() {
+      suiteListEl.innerHTML = "";
+      document.getElementById("statTotal").textContent = String(SUITE_CASES.length);
+      for (const tc of SUITE_CASES) {
+        suiteState.set(tc.id, { status: "idle", latency: 0 });
+        const row = document.createElement("div");
+        row.className = "suite-row";
+        row.id = `row-${tc.id}`;
+        row.innerHTML = `
+          <div class="suite-head">
+            <span class="pill" data-role="badge">待测</span>
+            <span class="method-tag ${tc.method === "POST" ? "post" : ""}">${tc.method}</span>
+            <div>
+              <div class="suite-path">${escapeHtml(tc.path)}</div>
+              <div class="suite-name">${escapeHtml(tc.name)}</div>
+            </div>
+            <div class="suite-summary" data-role="summary">点击「一键测试全部接口」或右侧「单测」开始</div>
+            <div class="suite-actions">
+              <span class="latency" data-role="latency">-</span>
+              <button class="btn btn-secondary btn-sm" type="button" data-role="runOne">单测</button>
+            </div>
+          </div>
+          <div class="suite-detail">
+            <div class="req-line" data-role="reqLine">尚未执行</div>
+            <div data-role="extraMedia"></div>
+            <pre data-role="respPre">暂无响应</pre>
+          </div>
+        `;
+        row.querySelector(".suite-head").addEventListener("click", (e) => {
+          if (e.target.closest('[data-role="runOne"]')) return;
+          row.classList.toggle("open");
+        });
+        row.querySelector('[data-role="runOne"]').addEventListener("click", (e) => {
+          e.stopPropagation();
+          runSingleSuiteCase(tc);
+        });
+        suiteListEl.appendChild(row);
+      }
+    }
+
+    function updateSuiteSummary(stateText, totalMs) {
+      let pass = 0, fail = 0, skip = 0, done = 0;
+      for (const s of suiteState.values()) {
+        if (s.status === "pass") { pass++; done++; }
+        else if (s.status === "fail") { fail++; done++; }
+        else if (s.status === "skip") { skip++; done++; }
+      }
+      document.getElementById("statPass").textContent = String(pass);
+      document.getElementById("statFail").textContent = String(fail);
+      document.getElementById("statSkip").textContent = String(skip);
+      if (stateText) document.getElementById("statState").textContent = stateText;
+      if (totalMs !== undefined) document.getElementById("statElapsed").textContent = `总耗时：${totalMs} ms`;
+      document.getElementById("progressFill").style.width = `${Math.round((done / SUITE_CASES.length) * 100)}%`;
+    }
+
+    function setRowUI(tcId, { status, badgeText, summary, latencyText, reqText, respText, imageBlobUrl }) {
+      const row = document.getElementById(`row-${tcId}`);
+      if (!row) return;
+      row.classList.remove("pass", "fail", "running");
+      if (status === "pass" || status === "fail" || status === "running") row.classList.add(status);
+
+      const badge = row.querySelector('[data-role="badge"]');
+      badge.className = `pill ${status === "pass" ? "ok" : status === "fail" ? "err" : status === "skip" ? "warn" : status === "running" ? "orange" : ""}`;
+      badge.textContent = badgeText;
+
+      if (summary !== undefined) row.querySelector('[data-role="summary"]').textContent = summary;
+      if (latencyText !== undefined) row.querySelector('[data-role="latency"]').textContent = latencyText;
+      if (reqText !== undefined) row.querySelector('[data-role="reqLine"]').textContent = reqText;
+      if (respText !== undefined) row.querySelector('[data-role="respPre"]').textContent = respText;
+
+      const mediaEl = row.querySelector('[data-role="extraMedia"]');
+      mediaEl.innerHTML = "";
+      if (imageBlobUrl) {
+        const img = document.createElement("img");
+        img.src = imageBlobUrl;
+        img.className = "img-preview";
+        img.alt = "代理图片预览";
+        mediaEl.appendChild(img);
+      }
+    }
+
+    async function runSingleSuiteCase(tc, abortSignal) {
+      const built = tc.build();
+      if (built.skip) {
+        suiteState.set(tc.id, { status: "skip", latency: 0 });
+        setRowUI(tc.id, {
+          status: "skip",
+          badgeText: "跳过",
+          summary: built.skip,
+          latencyText: "-",
+          reqText: `${tc.method} ${tc.path}`,
+          respText: built.skip,
+        });
+        updateSuiteSummary();
+        return;
+      }
+
+      const method = built.method || tc.method;
+      const fullUrl = new URL(built.url, window.location.origin).toString();
+      suiteState.set(tc.id, { status: "running", latency: 0 });
+      setRowUI(tc.id, {
+        status: "running",
+        badgeText: "测试中",
+        summary: "正在请求…",
+        latencyText: "…",
+        reqText: `${method} ${fullUrl}`,
+        respText: "请求中…",
+      });
+
+      const t0 = performance.now();
+      try {
+        const res = await fetch(built.url, {
+          method,
+          headers: getAuthHeaders(built.headers || {}),
+          body: built.body,
+          signal: abortSignal,
+        });
+        const elapsed = Math.round(performance.now() - t0);
+
+        if (tc.isBinaryImage) {
+          const ct = res.headers.get("content-type") || "";
+          if (ct.startsWith("image/")) {
+            const blob = await res.blob();
+            const checkRes = tc.checkBinary(blob, res);
+            const blobUrl = URL.createObjectURL(blob);
+            suiteState.set(tc.id, { status: checkRes.ok ? "pass" : "fail", latency: elapsed });
+            setRowUI(tc.id, {
+              status: checkRes.ok ? "pass" : "fail",
+              badgeText: checkRes.ok ? `通过 ${res.status}` : `失败 ${res.status}`,
+              summary: checkRes.summary,
+              latencyText: `${elapsed} ms`,
+              reqText: `${method} ${fullUrl}`,
+              respText: `HTTP ${res.status} ${res.statusText}\nContent-Type: ${ct}\nSize: ${blob.size} bytes`,
+              imageBlobUrl: blobUrl,
+            });
+            updateSuiteSummary();
+            return;
+          }
+        }
+
+        const rawText = await res.text();
+        let parsed = null;
+        let prettyText = rawText;
+        try {
+          parsed = JSON.parse(rawText);
+          prettyText = JSON.stringify(parsed, null, 2);
+          if (prettyText.length > 18000) {
+            prettyText = prettyText.slice(0, 18000) + "\n\n... (响应过长，已截断显示前 18000 字符)";
+          }
+        } catch {
+          // non-JSON text
+        }
+
+        let ok = res.ok;
+        let summary = `HTTP ${res.status}`;
+        if (parsed && tc.check) {
+          const r = tc.check(parsed, res);
+          ok = res.ok && r.ok;
+          summary = r.ok ? r.summary : (parsed.message || r.summary || `HTTP ${res.status}`);
+        } else if (!res.ok) {
+          summary = parsed?.message || `HTTP ${res.status} ${res.statusText}`;
+        }
+
+        suiteState.set(tc.id, { status: ok ? "pass" : "fail", latency: elapsed });
+        setRowUI(tc.id, {
+          status: ok ? "pass" : "fail",
+          badgeText: ok ? `通过 ${res.status}` : `失败 ${res.status}`,
+          summary,
+          latencyText: `${elapsed} ms`,
+          reqText: `${method} ${fullUrl}`,
+          respText: prettyText,
+        });
+      } catch (err) {
+        const elapsed = Math.round(performance.now() - t0);
+        const aborted = err?.name === "AbortError";
+        suiteState.set(tc.id, { status: aborted ? "skip" : "fail", latency: elapsed });
+        setRowUI(tc.id, {
+          status: aborted ? "skip" : "fail",
+          badgeText: aborted ? "已中止" : "异常",
+          summary: aborted ? "用户中止测试" : String(err?.message || err),
+          latencyText: `${elapsed} ms`,
+          reqText: `${method} ${fullUrl}`,
+          respText: String(err?.stack || err),
+        });
+      }
+      updateSuiteSummary();
+    }
+
+    let runAllAbort = null;
+    document.getElementById("btnRunAll").addEventListener("click", async () => {
+      const btnRun = document.getElementById("btnRunAll");
+      const btnStop = document.getElementById("btnStopAll");
+      btnRun.disabled = true;
+      btnStop.disabled = false;
+      runAllAbort = new AbortController();
+
+      // Reset dynamic context
+      suiteCtx.bookId = "";
+      suiteCtx.itemIds = [];
+      suiteCtx.toneId = "";
+      suiteCtx.coverUrl = "";
+      suiteCtx.cssMap = "";
+
+      for (const tc of SUITE_CASES) {
+        suiteState.set(tc.id, { status: "idle", latency: 0 });
+        setRowUI(tc.id, { status: "idle", badgeText: "排队中", summary: "等待执行…", latencyText: "-" });
+      }
+      updateSuiteSummary("巡检进行中…", 0);
+
+      const tStart = performance.now();
+      for (const tc of SUITE_CASES) {
+        if (runAllAbort.signal.aborted) break;
+        await runSingleSuiteCase(tc, runAllAbort.signal);
+      }
+      const totalMs = Math.round(performance.now() - tStart);
+      updateSuiteSummary(runAllAbort.signal.aborted ? "已手动停止" : "全部检测完成", totalMs);
+      btnRun.disabled = false;
+      btnStop.disabled = true;
+      showToast(`全接口检测结束，总耗时 ${totalMs} ms`);
+    });
+
+    document.getElementById("btnStopAll").addEventListener("click", () => {
+      if (runAllAbort) runAllAbort.abort();
+    });
+    document.getElementById("btnExpandAll").addEventListener("click", () => {
+      document.querySelectorAll(".suite-row").forEach((r) => r.classList.add("open"));
+    });
+    document.getElementById("btnCollapseAll").addEventListener("click", () => {
+      document.querySelectorAll(".suite-row").forEach((r) => r.classList.remove("open"));
+    });
+
+    // -------------------- Tab 2: Single Endpoint Debugger --------------------
+    const SINGLE_ENDPOINTS = [
+      { id: "deviceInfo", method: "GET", path: "/api/device/info", desc: "设备指纹", params: [{ name: "init", label: "若未初始化则注册 (0/1)", value: "1" }] },
+      { id: "deviceRefresh", method: "POST", path: "/api/device/refresh", desc: "重置设备", params: [] },
+      { id: "health", method: "GET", path: "/api/health", desc: "健康检查", params: [] },
+      { id: "search", method: "GET", path: "/api/search", desc: "关键词搜索", params: [
+        { name: "query", label: "关键词 (query)", value: "十日终焉" },
+        { name: "passback", label: "分页游标 (passback)", value: "0" },
+        { name: "tab_type", label: "频道 (1书/2听/3漫/5短剧/8圈)", value: "1" },
+        { name: "raw", label: "原始响应 (0/1)", value: "0" },
+      ]},
+      { id: "landing", method: "GET", path: "/api/search/landing", desc: "热搜推荐", params: [] },
+      { id: "bookInfo", method: "GET", path: "/api/book/info", desc: "书籍详情", params: [
+        { name: "book_id", label: "书籍 ID (book_id)", value: "7143038691944959011" },
+        { name: "with_catalog", label: "附带目录 (0/1)", value: "0" },
+      ]},
+      { id: "catalog", method: "GET", path: "/api/book/catalog", desc: "书籍目录", params: [
+        { name: "book_id", label: "书籍 ID (book_id)", value: "7143038691944959011" },
+      ]},
+      { id: "content", method: "GET", path: "/api/chapter/content", desc: "单章正文", params: [
+        { name: "item_id", label: "章节 ID (item_id)", value: "" },
+        { name: "format", label: "输出格式 (raw/text/both)", value: "both" },
+      ]},
+      { id: "batch", method: "GET", path: "/api/chapter/batch", desc: "批量正文", params: [
+        { name: "item_ids", label: "章节 ID 列表 (逗号分隔, <=30)", value: "" },
+        { name: "book_id", label: "书籍 ID", value: "7143038691944959011" },
+        { name: "format", label: "输出格式 (raw/text/both)", value: "text" },
+      ]},
+      { id: "chapterInfo", method: "GET", path: "/api/chapter/info", desc: "章节信息", params: [
+        { name: "item_ids", label: "章节 ID (逗号分隔, <=100)", value: "" },
+      ]},
+      { id: "tones", method: "GET", path: "/api/audio/tones", desc: "听书音色", params: [
+        { name: "book_id", label: "书籍 ID (book_id)", value: "7143038691944959011" },
+      ]},
+      { id: "playinfo", method: "GET", path: "/api/audio/playinfo", desc: "听书地址", params: [
+        { name: "item_id", label: "章节 ID (item_id)", value: "" },
+        { name: "tone_id", label: "音色 ID (tone_id)", value: "1" },
+      ]},
+      { id: "timepoint", method: "GET", path: "/api/audio/timepoint", desc: "听书时间点", params: [
+        { name: "item_id", label: "章节 ID (item_id)", value: "" },
+        { name: "tone_id", label: "音色 ID (tone_id)", value: "1" },
+      ]},
+      { id: "comicImg", method: "GET", path: "/api/comic/image", desc: "漫画图代理", params: [
+        { name: "url", label: "官方图片 URL", value: "" },
+        { name: "key", label: "AES-GCM 十六进制密钥 (可选)", value: "" },
+      ]},
+      { id: "font", method: "GET", path: "/api/font/decrypt", desc: "字体解密", params: [
+        { name: "text", label: "密文 (text)", value: "\ue3e8\ue3e9\ue3ea" },
+        { name: "font_id", label: "码表 ID", value: "DNMrHsV173Pd4pgy" },
+      ]},
+      { id: "css", method: "GET", path: "/api/book/css", desc: "书籍样式表", params: [
+        { name: "uri", label: "CSS 路径 (uri)", value: "" },
+        { name: "css_map", label: "或 css_map JSON", value: "" },
+        { name: "scope", label: "作用域选择器 (可选)", value: "#reader" },
+      ]},
+    ];
+
+    let activeSingle = SINGLE_ENDPOINTS[0];
+    const singleListEl = document.getElementById("singleEpList");
+    const singleParamsEl = document.getElementById("singleParams");
+
+    function buildSingleUrl() {
+      const u = new URL(activeSingle.path, window.location.origin);
+      if (activeSingle.method === "GET") {
+        singleParamsEl.querySelectorAll("input").forEach((inp) => {
+          const val = inp.value.trim();
+          if (val !== "") u.searchParams.set(inp.dataset.name, val);
+        });
+      }
+      return u.toString();
+    }
+
+    function selectSingle(ep) {
+      activeSingle = ep;
+      document.getElementById("singleTitle").textContent = `${ep.desc} (${ep.method} ${ep.path})`;
+      singleListEl.querySelectorAll(".ep-item").forEach((b) => b.classList.toggle("active", b.dataset.id === ep.id));
+      singleParamsEl.innerHTML = "";
+      if (!ep.params.length) {
+        singleParamsEl.innerHTML = '<div class="sub">该接口无需查询参数</div>';
+      } else {
+        for (const p of ep.params) {
+          const wrap = document.createElement("div");
+          const defaultVal =
+            p.value ||
+            (p.name === "item_id" && suiteCtx.itemIds[0]) ||
+            (p.name === "item_ids" && suiteCtx.itemIds.slice(0, 2).join(",")) ||
+            (p.name === "tone_id" && suiteCtx.toneId) ||
+            (p.name === "url" && suiteCtx.coverUrl) ||
+            "";
+          wrap.innerHTML = `<label>${escapeHtml(p.label)}</label><input data-name="${escapeHtml(p.name)}" value="${escapeHtml(defaultVal)}" />`;
+          wrap.querySelector("input").addEventListener("input", () => {
+            document.getElementById("singlePreviewUrl").textContent = `${activeSingle.method} ${buildSingleUrl()}`;
+          });
+          singleParamsEl.appendChild(wrap);
+        }
+      }
+      document.getElementById("singlePreviewUrl").textContent = `${ep.method} ${buildSingleUrl()}`;
+    }
+
+    for (const ep of SINGLE_ENDPOINTS) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "ep-item";
+      btn.dataset.id = ep.id;
+      btn.innerHTML = `<span class="method-tag ${ep.method === "POST" ? "post" : ""}">${ep.method}</span><span>${escapeHtml(ep.path)}</span><span class="desc">${escapeHtml(ep.desc)}</span>`;
+      btn.addEventListener("click", () => selectSingle(ep));
+      singleListEl.appendChild(btn);
+    }
+
+    document.getElementById("btnSendSingle").addEventListener("click", async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      const statusEl = document.getElementById("singleStatus");
+      const latencyEl = document.getElementById("singleLatency");
+      const outEl = document.getElementById("singleOutput");
+      const imgWrap = document.getElementById("singleImageWrap");
+      imgWrap.innerHTML = "";
+      statusEl.textContent = "请求中…";
+      latencyEl.textContent = "";
+      const t0 = performance.now();
+      try {
+        const res = await fetch(buildSingleUrl(), {
+          method: activeSingle.method,
+          headers: getAuthHeaders(),
+        });
+        const elapsed = Math.round(performance.now() - t0);
+        latencyEl.textContent = `${elapsed} ms`;
+        statusEl.textContent = `HTTP ${res.status} ${res.statusText}`;
+        statusEl.style.color = res.ok ? "#4ade80" : "#f87171";
+
+        const ct = res.headers.get("content-type") || "";
+        if (ct.startsWith("image/")) {
+          const blob = await res.blob();
+          const img = document.createElement("img");
+          img.src = URL.createObjectURL(blob);
+          img.className = "img-preview";
+          imgWrap.appendChild(img);
+          outEl.textContent = `Content-Type: ${ct}\nSize: ${blob.size} bytes`;
+        } else {
+          const txt = await res.text();
+          if (ct.includes("application/json")) {
+            const parsed = JSON.parse(txt);
+            outEl.textContent = JSON.stringify(parsed, null, 2);
+            if ((activeSingle.path === "/api/device/info" || activeSingle.path === "/api/device/refresh") && parsed?.code === 0) {
+              renderDeviceStatus(parsed.data);
+            }
+          } else {
+            outEl.textContent = txt;
+          }
+        }
+      } catch (err) {
+        statusEl.textContent = "请求异常";
+        statusEl.style.color = "#f87171";
+        outEl.textContent = String(err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    // -------------------- Bootstrap --------------------
+    renderSuiteSkeleton();
+    selectSingle(SINGLE_ENDPOINTS[0]);
+    loadDeviceInfo(false);
+  </script>
+</body>
+</html>

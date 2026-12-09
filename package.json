@@ -1,0 +1,16 @@
+{
+  "name": "fqweb-edgeone",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "番茄小说 Web API 服务（基于 番茄小说助手.js 转换，支持腾讯云 EdgeOne Pages 与 EdgeOne 边缘函数部署）",
+  "scripts": {
+    "start": "node scripts/dev-server.mjs",
+    "dev": "node scripts/dev-server.mjs",
+    "build": "node scripts/build-standalone.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
