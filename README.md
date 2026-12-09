@@ -56,6 +56,9 @@ edge-function/
 │   └── health.js                      # 兼容入口：/health
 ├── public/
 │   └── index.html                     # 控制台首页（当前设备与硬件指纹展示、一键全接口批量测试、手动重置设备、单接口调试）
+├── clients/
+│   ├── fqweb-edge-helper.user.js      # 基于本 EdgeOne 服务的轻量油猴脚本（默认指向 https://fq.smallyoung.cn）
+│   └── legado-source.json             # 适配本 EdgeOne 服务的 Legado（阅读）书源（默认指向 https://fq.smallyoung.cn）
 ├── dist/
 │   └── edgeone-edge-function.js       # 单文件边缘函数产物（供 EdgeOne 控制台直接粘贴）
 ├── scripts/

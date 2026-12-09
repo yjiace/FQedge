@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import zlib from "node:zlib";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,6 +28,7 @@ import { DeviceManager } from "../src/device.js";
 import { FanqieClient, isAllowedImageUrl } from "../src/client.js";
 import { handleRequest } from "../src/router.js";
 import edgeApiHandler from "../edge-functions/api/[[default]].js";
+import edgeApiIndexHandler from "../edge-functions/api/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const rootDir = path.resolve(__dirname, "..");
@@ -53,11 +55,31 @@ test("crypto: MD5 & SM3 standard test vectors", () => {
   );
 });
 
-test("crypto: gzip/gunzip and device register payload encryption", async () => {
+test("crypto: pure-JS gzip/gunzip cross-checked with node:zlib (stored, fixed, dynamic Huffman) and device register encryption", async () => {
   const sample = "番茄小说 EdgeOne 测试文本 1234567890";
   const compressed = await gzip(sample);
+  // Our pure-JS gzip must be valid RFC 1952 for native zlib.gunzipSync
+  assert.equal(zlib.gunzipSync(Buffer.from(compressed)).toString("utf8"), sample);
   const decompressed = await gunzip(compressed);
   assert.equal(new TextDecoder().decode(decompressed), sample);
+
+  // Empty & multi-block (>65535 bytes) round-trip
+  const emptyGz = await gzip("");
+  assert.equal(zlib.gunzipSync(Buffer.from(emptyGz)).toString("utf8"), "");
+  assert.equal(new TextDecoder().decode(await gunzip(emptyGz)), "");
+
+  const bigNovel = "<article><h1>第一章</h1>" + "<p>这是用于验证动态霍夫曼编码与超长回溯距离的番茄小说正文测试段落！</p>".repeat(1600) + "</article>";
+  const bigGz = await gzip(bigNovel);
+  assert.equal(zlib.gunzipSync(Buffer.from(bigGz)).toString("utf8"), bigNovel);
+  assert.equal(new TextDecoder().decode(await gunzip(bigGz)), bigNovel);
+
+  // Decompress real zlib.gzipSync outputs across stored (level 0), default (level 6), best (level 9)
+  for (const level of [0, 1, 6, 9]) {
+    const zShort = zlib.gzipSync(Buffer.from(sample, "utf8"), { level });
+    assert.equal(new TextDecoder().decode(await gunzip(zShort)), sample);
+    const zBig = zlib.gzipSync(Buffer.from(bigNovel, "utf8"), { level });
+    assert.equal(new TextDecoder().decode(await gunzip(zBig)), bigNovel);
+  }
 
   const encReg = new Uint8Array(await encryptDeviceRegister(JSON.stringify({ hello: "world" })));
   assert.deepEqual([...encReg.slice(0, 6)], [116, 99, 5, 16, 0, 0]);
@@ -364,7 +386,16 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.ok(refreshJson.data.fingerprint?.cdid);
   assert.notEqual(refreshJson.data.fingerprint.cdid, oldCdid);
 
-  // 9. EdgeOne Pages Function wrapper smoke check
+  // 9. EdgeOne Pages Function wrappers smoke check (/api and /api/*)
+  const apiRootRes = await edgeApiIndexHandler({
+    request: new Request("https://fq.example.com/api"),
+    env: {},
+  });
+  assert.equal(apiRootRes.status, 200);
+  const apiRootJson = await apiRootRes.json();
+  assert.equal(apiRootJson.code, 0);
+  assert.ok(Array.isArray(apiRootJson.data.endpoints));
+
   const pagesRes = await edgeApiHandler({
     request: new Request("https://fq.example.com/api/font/decrypt?text=%EE%8F%A8&font_id=DNMrHsV173Pd4pgy"),
     env: {},
@@ -391,9 +422,8 @@ test("standalone dist/edgeone-edge-function.js runs cleanly in simulated EdgeOne
     URLSearchParams,
     TextEncoder,
     TextDecoder,
-    ReadableStream,
-    CompressionStream,
-    DecompressionStream,
+    // Intentionally omit ReadableStream / CompressionStream / DecompressionStream
+    // to match strict EdgeOne runtime constraints
     atob,
     btoa,
     console,

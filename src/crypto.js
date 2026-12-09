@@ -396,28 +396,311 @@ export const hash = {
   sm3bytes: async (input) => sm3(input).buffer,
 };
 
-// ----------------------------- Gzip / Gunzip -----------------------------
+// ----------------------------- Pure-JS Gzip (RFC 1951 / 1952) -----------------------------
+// Avoids `new ReadableStream({ start })` + `CompressionStream`/`DecompressionStream`,
+// which throws `Param's Type Invalid` on Tencent Cloud EdgeOne V8 runtimes.
+
+const CRC32_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let j = 0; j < 8; j++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC32_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+const DEFLATE_LEN_BASE = [
+  3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+  35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258,
+];
+const DEFLATE_LEN_EXTRA = [
+  0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+  3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0,
+];
+const DEFLATE_DIST_BASE = [
+  1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+  257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577,
+];
+const DEFLATE_DIST_EXTRA = [
+  0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+  7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13,
+];
+const DEFLATE_CL_ORDER = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15];
+
+function buildHuffmanTree(lengths) {
+  const counts = new Int32Array(16);
+  let maxLen = 0;
+  for (let i = 0; i < lengths.length; i++) {
+    const l = lengths[i];
+    if (l > 0) {
+      counts[l]++;
+      if (l > maxLen) maxLen = l;
+    }
+  }
+  const offsets = new Int32Array(16);
+  let total = 0;
+  for (let l = 1; l <= 15; l++) {
+    offsets[l] = total;
+    total += counts[l];
+  }
+  const symbols = new Int32Array(total);
+  for (let sym = 0; sym < lengths.length; sym++) {
+    const l = lengths[sym];
+    if (l > 0) {
+      symbols[offsets[l]++] = sym;
+    }
+  }
+  return { counts, symbols, maxLen };
+}
+
+const FIXED_LIT_TREE = (() => {
+  const lens = new Uint8Array(288);
+  for (let i = 0; i <= 143; i++) lens[i] = 8;
+  for (let i = 144; i <= 255; i++) lens[i] = 9;
+  for (let i = 256; i <= 279; i++) lens[i] = 7;
+  for (let i = 280; i <= 287; i++) lens[i] = 8;
+  return buildHuffmanTree(lens);
+})();
+
+const FIXED_DIST_TREE = (() => {
+  const lens = new Uint8Array(32);
+  lens.fill(5);
+  return buildHuffmanTree(lens);
+})();
+
+function inflateRaw(input, startPos) {
+  let pos = startPos;
+  let bitBuf = 0;
+  let bitLen = 0;
+
+  function readBits(n) {
+    while (bitLen < n) {
+      if (pos >= input.length) {
+        throw new Error("Unexpected end of deflate stream");
+      }
+      bitBuf |= input[pos++] << bitLen;
+      bitLen += 8;
+    }
+    const val = bitBuf & ((1 << n) - 1);
+    bitBuf >>>= n;
+    bitLen -= n;
+    return val;
+  }
+
+  function decodeSymbol(tree) {
+    let code = 0;
+    let first = 0;
+    let index = 0;
+    for (let len = 1; len <= tree.maxLen; len++) {
+      code |= readBits(1);
+      const count = tree.counts[len];
+      if (code - count < first) {
+        return tree.symbols[index + (code - first)];
+      }
+      index += count;
+      first = (first + count) << 1;
+      code <<= 1;
+    }
+    throw new Error("Invalid Huffman code in deflate stream");
+  }
+
+  let out = new Uint8Array(Math.max(input.length * 3, 4096));
+  let outPos = 0;
+
+  function ensureCap(extra) {
+    const needed = outPos + extra;
+    if (needed <= out.length) return;
+    let nextLen = out.length * 2;
+    while (nextLen < needed) nextLen *= 2;
+    const grown = new Uint8Array(nextLen);
+    grown.set(out.subarray(0, outPos));
+    out = grown;
+  }
+
+  let bfinal = 0;
+  while (!bfinal) {
+    bfinal = readBits(1);
+    const btype = readBits(2);
+
+    if (btype === 0) {
+      // Stored (uncompressed) block
+      bitBuf = 0;
+      bitLen = 0;
+      if (pos + 4 > input.length) {
+        throw new Error("Truncated stored deflate block");
+      }
+      const len = input[pos] | (input[pos + 1] << 8);
+      const nlen = input[pos + 2] | (input[pos + 3] << 8);
+      pos += 4;
+      if ((len ^ 0xffff) !== nlen) {
+        throw new Error("Corrupted stored deflate block length");
+      }
+      if (pos + len > input.length) {
+        throw new Error("Truncated stored deflate block payload");
+      }
+      ensureCap(len);
+      out.set(input.subarray(pos, pos + len), outPos);
+      pos += len;
+      outPos += len;
+      continue;
+    }
+
+    let litTree;
+    let distTree;
+    if (btype === 1) {
+      litTree = FIXED_LIT_TREE;
+      distTree = FIXED_DIST_TREE;
+    } else if (btype === 2) {
+      const hlit = readBits(5) + 257;
+      const hdist = readBits(5) + 1;
+      const hclen = readBits(4) + 4;
+      const clLens = new Uint8Array(19);
+      for (let i = 0; i < hclen; i++) {
+        clLens[DEFLATE_CL_ORDER[i]] = readBits(3);
+      }
+      const clTree = buildHuffmanTree(clLens);
+      const totalCodes = hlit + hdist;
+      const allLens = new Uint8Array(totalCodes);
+      let idx = 0;
+      while (idx < totalCodes) {
+        const sym = decodeSymbol(clTree);
+        if (sym < 16) {
+          allLens[idx++] = sym;
+        } else if (sym === 16) {
+          if (idx === 0) throw new Error("Invalid repeat code in deflate header");
+          const rep = readBits(2) + 3;
+          const prev = allLens[idx - 1];
+          for (let r = 0; r < rep && idx < totalCodes; r++) allLens[idx++] = prev;
+        } else if (sym === 17) {
+          const rep = readBits(3) + 3;
+          idx += rep;
+        } else if (sym === 18) {
+          const rep = readBits(7) + 11;
+          idx += rep;
+        } else {
+          throw new Error("Invalid code length symbol");
+        }
+      }
+      litTree = buildHuffmanTree(allLens.subarray(0, hlit));
+      distTree = buildHuffmanTree(allLens.subarray(hlit, totalCodes));
+    } else {
+      throw new Error(`Invalid deflate block type: ${btype}`);
+    }
+
+    for (;;) {
+      const sym = decodeSymbol(litTree);
+      if (sym < 256) {
+        ensureCap(1);
+        out[outPos++] = sym;
+      } else if (sym === 256) {
+        break;
+      } else {
+        const lenIdx = sym - 257;
+        if (lenIdx < 0 || lenIdx >= DEFLATE_LEN_BASE.length) {
+          throw new Error(`Invalid deflate length symbol: ${sym}`);
+        }
+        const length = DEFLATE_LEN_BASE[lenIdx] + (DEFLATE_LEN_EXTRA[lenIdx] ? readBits(DEFLATE_LEN_EXTRA[lenIdx]) : 0);
+        const distSym = decodeSymbol(distTree);
+        if (distSym < 0 || distSym >= DEFLATE_DIST_BASE.length) {
+          throw new Error(`Invalid deflate distance symbol: ${distSym}`);
+        }
+        const dist = DEFLATE_DIST_BASE[distSym] + (DEFLATE_DIST_EXTRA[distSym] ? readBits(DEFLATE_DIST_EXTRA[distSym]) : 0);
+        if (dist > outPos) {
+          throw new Error("Deflate distance out of range");
+        }
+        ensureCap(length);
+        for (let k = 0; k < length; k++) {
+          out[outPos] = out[outPos - dist];
+          outPos++;
+        }
+      }
+    }
+  }
+
+  return out.subarray(0, outPos);
+}
 
 export async function gzip(data) {
   const bytes = toBytes(data);
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    },
-  }).pipeThrough(new CompressionStream("gzip"));
-  return new Response(stream).arrayBuffer();
+  const blockCount = Math.max(1, Math.ceil(bytes.length / 65535));
+  const out = new Uint8Array(10 + bytes.length + blockCount * 5 + 8);
+
+  // RFC 1952 Gzip header
+  out[0] = 0x1f;
+  out[1] = 0x8b;
+  out[2] = 0x08;
+  out[3] = 0x00;
+  out[9] = 0xff;
+
+  let outPos = 10;
+  let inPos = 0;
+  for (let b = 0; b < blockCount; b++) {
+    const len = Math.min(65535, bytes.length - inPos);
+    const isFinal = b === blockCount - 1 ? 1 : 0;
+    const nlen = (~len) & 0xffff;
+    out[outPos++] = isFinal;
+    out[outPos++] = len & 0xff;
+    out[outPos++] = (len >>> 8) & 0xff;
+    out[outPos++] = nlen & 0xff;
+    out[outPos++] = (nlen >>> 8) & 0xff;
+    if (len > 0) {
+      out.set(bytes.subarray(inPos, inPos + len), outPos);
+      outPos += len;
+      inPos += len;
+    }
+  }
+
+  const checksum = crc32(bytes);
+  const isize = bytes.length >>> 0;
+  out[outPos++] = checksum & 0xff;
+  out[outPos++] = (checksum >>> 8) & 0xff;
+  out[outPos++] = (checksum >>> 16) & 0xff;
+  out[outPos++] = (checksum >>> 24) & 0xff;
+  out[outPos++] = isize & 0xff;
+  out[outPos++] = (isize >>> 8) & 0xff;
+  out[outPos++] = (isize >>> 16) & 0xff;
+  out[outPos++] = (isize >>> 24) & 0xff;
+
+  return out.buffer;
 }
 
 export async function gunzip(data) {
   const bytes = toBytes(data);
-  const stream = new ReadableStream({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    },
-  }).pipeThrough(new DecompressionStream("gzip"));
-  return new Response(stream).arrayBuffer();
+  if (bytes.length < 18 || bytes[0] !== 0x1f || bytes[1] !== 0x8b || bytes[2] !== 0x08) {
+    throw new Error("Invalid gzip header");
+  }
+  const flg = bytes[3];
+  let pos = 10;
+  if (flg & 0x04) {
+    const xlen = bytes[pos] | (bytes[pos + 1] << 8);
+    pos += 2 + xlen;
+  }
+  if (flg & 0x08) {
+    while (pos < bytes.length && bytes[pos++] !== 0) {
+      // skip FNAME
+    }
+  }
+  if (flg & 0x10) {
+    while (pos < bytes.length && bytes[pos++] !== 0) {
+      // skip FCOMMENT
+    }
+  }
+  if (flg & 0x02) {
+    pos += 2; // skip FHCRC
+  }
+  const inflated = inflateRaw(bytes, pos);
+  return inflated.slice().buffer;
 }
 
 // ----------------------------- Device Register Encryption -----------------------------
@@ -432,12 +715,15 @@ export async function encryptDeviceRegister(data) {
   const hashValue = await hash.sha512bytes(
     concatArrayBuffers(await hash.sha512bytes(rnd), FIXED_STRING)
   );
-  const k = hashValue.slice(0, 16);
-  const iv = hashValue.slice(16, 32);
+  const hashBytes = new Uint8Array(hashValue);
+  const k = hashBytes.slice(0, 16);
+  const iv = hashBytes.slice(16, 32);
   const compressedData = await gzip(data);
-  const hashedData = concatArrayBuffers(
-    await hash.sha512bytes(compressedData),
-    compressedData
+  const hashedData = new Uint8Array(
+    concatArrayBuffers(
+      await hash.sha512bytes(compressedData),
+      compressedData
+    )
   );
   const key = await subtle.importKey("raw", k, { name: "AES-CBC", length: 128 }, false, ["encrypt"]);
   const encryptedData = await subtle.encrypt({ name: "AES-CBC", iv }, key, hashedData);
@@ -457,16 +743,17 @@ export async function decryptChapter(encrypted, rawData, keyBuffer) {
   if (!keyBuffer) {
     throw new Error("Missing decrypt key");
   }
-  const buf = b64decode(encrypted);
+  const buf = new Uint8Array(b64decode(encrypted));
   const iv = buf.slice(0, 16);
   const data = buf.slice(16);
+  const keyBytes = keyBuffer instanceof Uint8Array ? keyBuffer : new Uint8Array(keyBuffer);
   const subtle = getSubtle();
-  const cryptoKey = await subtle.importKey("raw", keyBuffer, { name: "AES-CBC" }, false, ["decrypt"]);
+  const cryptoKey = await subtle.importKey("raw", keyBytes, { name: "AES-CBC" }, false, ["decrypt"]);
   let decrypted = await subtle.decrypt({ name: "AES-CBC", iv }, cryptoKey, data);
   if (rawData && rawData.compress_status === 1) {
     decrypted = await gunzip(decrypted);
   }
-  const plain = new TextDecoder().decode(decrypted);
+  const plain = new TextDecoder().decode(new Uint8Array(decrypted));
   if (plain.trim().startsWith("<")) {
     return plain;
   }
@@ -479,9 +766,10 @@ export async function decryptChapter(encrypted, rawData, keyBuffer) {
 
 export async function decryptComicImage(imageBuffer, hexKey) {
   const subtle = getSubtle();
-  const cryptoKey = await subtle.importKey("raw", unhex(hexKey), { name: "AES-GCM" }, false, ["decrypt"]);
-  const iv = imageBuffer.slice(0, 12);
-  const data = imageBuffer.slice(12);
+  const cryptoKey = await subtle.importKey("raw", new Uint8Array(unhex(hexKey)), { name: "AES-GCM" }, false, ["decrypt"]);
+  const bytes = imageBuffer instanceof Uint8Array ? imageBuffer : new Uint8Array(imageBuffer);
+  const iv = bytes.slice(0, 12);
+  const data = bytes.slice(12);
   return subtle.decrypt({ name: "AES-GCM", iv }, cryptoKey, data);
 }
 

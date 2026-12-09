@@ -1129,9 +1129,13 @@
         check: (j) => {
           const entries = j?.data && typeof j.data === "object" ? Object.values(j.data) : [];
           const okCount = entries.filter((x) => !x?.error && x?.content).length;
+          const firstErr = entries.find((x) => x?.error)?.error;
           return {
             ok: j?.code === 0 && okCount > 0,
-            summary: `批量解密成功 ${okCount}/${entries.length} 章`,
+            summary:
+              okCount > 0
+                ? `批量解密成功 ${okCount}/${entries.length} 章`
+                : `批量解密失败 0/${entries.length} 章${firstErr ? ` · ${firstErr}` : ""}`,
           };
         },
       },
@@ -1425,7 +1429,9 @@
         if (parsed && tc.check) {
           const r = tc.check(parsed, res);
           ok = res.ok && r.ok;
-          summary = r.ok ? r.summary : (parsed.message || r.summary || `HTTP ${res.status}`);
+          summary = r.ok
+            ? r.summary
+            : (parsed.code !== 0 && parsed.message ? parsed.message : (r.summary || parsed.message || `HTTP ${res.status}`));
         } else if (!res.ok) {
           summary = parsed?.message || `HTTP ${res.status} ${res.statusText}`;
         }
