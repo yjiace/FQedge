@@ -216,7 +216,7 @@
       "tocUrl": "https://fq.smallyoung.cn/api/book/catalog?book_id={{$.book_id}}"
     },
     "ruleContent": {
-      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) {\n  throw new Error(json.message || '获取短剧视频地址失败');\n}\nvar d = json.data;\nvar playUrl = d.stream_url || d.public_fallback_url || d.video_url || '';\nif (!playUrl) throw new Error('未找到可用短剧视频流');\nplayUrl;\n</js>"
+      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) {\n  throw new Error(json.message || '获取短剧视频地址失败');\n}\nvar d = json.data;\nvar playUrl = d.public_fallback_url || d.hls_url || d.stream_url || d.video_url || '';\nif (!playUrl) throw new Error('未找到可用短剧视频流');\nplayUrl;\n</js>"
     },
     "ruleExplore": {
       "author": "$.author",

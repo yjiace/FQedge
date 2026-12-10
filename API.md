@@ -91,11 +91,15 @@
 | 正文 | `GET/POST` | `/api/chapter/batch` | - | 无 | 批量获取并解密章节内容（单次最多 30 章） |
 | 正文 | `GET` | `/api/chapter/info` | - | 300s | 查询单章或多章元信息（单次最多 100 章） |
 | 听书 | `GET` | `/api/audio/tones` | - | 600s | 获取书籍可用的 AI 听书音色列表 |
-| 听书 | `GET` | `/api/audio/playinfo` | - | 无 | 获取听书音频播放地址、透明流代理 `stream_url` 与解密密钥 |
+| 听书 | `GET` | `/api/audio/playinfo` | - | 无 | 获取听书音频播放地址、透明流代理 `stream_url`、`hls_url` 与解密密钥 |
 | 听书 | `GET` | `/api/audio/stream` | - | 无 | 听书透明解密音频流代理（输出可播 `.m4a`，支持 HTTP `Range`） |
+| 听书 | `GET` | `/api/audio/play.m3u8` | `/api/audio/hls.m3u8` | 无 | 听书按需 fMP4 HLS v7 播放列表（突破 Edge ~5MB 响应体积限制） |
+| 听书 | `GET` | `/api/audio/seg.mp4` | - | 无 | 听书 fMP4 初始化头/分段解密（`part=init\|0\|1...`） |
 | 听书 | `GET` | `/api/audio/timepoint` | - | 600s | 获取听书段落时间轴标记 |
-| 短剧 | `GET` | `/api/video/playinfo` | - | 无 | 获取短剧视频播放信息、直链、`stream_url` 与解密密钥 |
-| 短剧 | `GET` | `/api/video/stream` | - | 无 | 短剧透明解密视频流代理（输出可播 `.mp4`，支持 HTTP `Range`） |
+| 短剧 | `GET` | `/api/video/playinfo` | - | 无 | 获取短剧播放信息、公开直链 `public_fallback_url`、`hls_url`、`stream_url` 与解密密钥 |
+| 短剧 | `GET` | `/api/video/play.m3u8` | `/api/video/hls.m3u8` | 无 | 短剧按需 fMP4 HLS v7 播放列表（`Range` 仅拉取 `<1.5MB` 分段解密，彻底避免 Edge `OverSize`） |
+| 短剧 | `GET` | `/api/video/seg.mp4` | - | 无 | 短剧 fMP4 初始化头/加密分段实时解密（`part=init\|0\|1...`） |
+| 短剧 | `GET` | `/api/video/stream` | - | 无 | 短剧单文件视频流代理（前 3 集无 `quality` 时自动 `302` 跳转直链；未指定清晰度时自动限制 `<= 4.5MB`） |
 | 漫画 | `GET` | `/api/comic/image` | - | 86400s | 代理下载并 AES-GCM 解密漫画加密图片 |
 | 工具 | `GET/POST` | `/api/font/decrypt` | - | 无 | 解密番茄网页版自定义字体混淆文本 |
 | 客户端 | `GET` | `/api/legado.json` | `/api/client/legado` | 300s | 返回自动适配当前域名的 Legado（阅读 App）书源 JSON 数组（支持 `api_key`、`download=1`） |
@@ -412,15 +416,17 @@ curl "https://your-domain.com/api/audio/playinfo?item_id=10001&book_id=714303869
     "tone_id": "0",
     "urls": ["https://...", "https://..."],
     "stream_url": "https://your-domain.com/api/audio/stream?item_id=10001&tone_id=0&book_id=7143038691944959011",
+    "hls_url": "https://your-domain.com/api/audio/play.m3u8?item_id=10001&tone_id=0&book_id=7143038691944959011",
     "is_encrypt": true,
     "key": "已通过 SpadeA 解密后的明文密钥"
   }
 ]
 ```
 
-### 7.3 听书透明解密音频流 `GET /api/audio/stream`
+### 7.3 听书透明解密音频流与 HLS 分片 `GET /api/audio/stream` & `/api/audio/play.m3u8`
 
-自动拉取上游 CENC 加密音频并完成 AES-128-CTR MP4 原地解密，直接输出标准可播放 `.m4a`（`Content-Type: audio/mp4`，支持 HTTP `Range` 206 断点寻址，可供 `legado-E` / ExoPlayer / 浏览器直接播放）。
+- `/api/audio/stream`：拉取上游 CENC 加密音频并完成 AES-128-CTR MP4 原地解密，输出标准可播放 `.m4a`（`Content-Type: audio/mp4`，支持 HTTP `Range` 206）。
+- `/api/audio/play.m3u8` + `/api/audio/seg.mp4?part=init|0|1...`：面向超长章节的按需 fMP4 HLS v7 方案，每次仅通过上游 HTTP `Range` 拉取 `<= 1.2 MB` 切片并解密为 `styp+moof+mdat`，避免触发 EdgeOne ~5MB `OverSize` 限制。
 
 | 参数 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
@@ -454,11 +460,19 @@ curl "https://your-domain.com/api/audio/timepoint?item_id=10001&tone_id=1"
 | `index` | 否 | `0` | 0-based 分集索引 |
 | `quality` | 否 | 自动（`540p`） | 清晰度：`360p` / `480p` / `540p` / `720p` / `1080p` |
 
-返回 `data` 包含 `item_id`、`vid`、`video_url`、`stream_url`、`public_fallback_url`、`definition`、`codec`、`width`、`height`、`duration`、`protected`、`key`、`streams[]`。
+返回 `data` 包含 `item_id`、`vid`、`video_url`、`hls_url`、`stream_url`、`public_fallback_url`、`definition`、`codec`、`width`、`height`、`duration`、`protected`、`key`、`streams[]`。
 
-### 7B.2 短剧透明解密视频流 `GET /api/video/stream`
+### 7B.2 短剧按需 HLS fMP4（推荐）`GET /api/video/play.m3u8` & `/api/video/seg.mp4`
 
-前 3 集优先走公开无加密 MP4（若未指定 `quality`），其余剧集自动通过匿名红果签名协议获取全集加密流并完成纯 JS CENC AES-128-CTR MP4 原地解密，输出标准可播 `.mp4`（支持 HTTP `Range` 206，专供 `legado-E` 视频播放器与浏览器直接播放）。
+EdgeOne 边缘函数单次请求体/响应体上限约为 **5 MB**，直接全文件代理高清短剧 MP4（6–15 MB）会触发 `502 OverSize`。  
+`legado-E` 书源默认对前 3 集优先使用 `public_fallback_url` 直连 CDN，对其余全集及高清画质使用 `/api/video/play.m3u8`：
+1. `/api/video/play.m3u8`（别名 `/api/video/hls.m3u8`）：仅 `Range` 拉取上游 MP4 `moov` 头（通常 `< 256 KB`），按关键帧边界切成每片 `<= 1.1 MB` 的分段，输出 HLS v7 `#EXT-X-MAP` 列表（`< 2 KB`）。
+2. `/api/video/seg.mp4?part=init|0|1...`：`part=init` 返回约 `1.5 KB` 的 fMP4 初始化头（`ftyp+moov+mvex`）；`part=N` 按 `Range` 拉取对应关键帧切片并用 CENC AES-128-CTR 原地解密后封装为标准 `styp+moof+mdat` 分段，单片体积 `< 1.5 MB`，实现秒开与无感拖动进度条。
+
+### 7B.3 短剧单文件透明流 `GET /api/video/stream`
+
+- 前 3 集且未强制指定 `quality` 时，自动返回 `302 Found` 跳转到公开无加密 CDN MP4（`public_fallback_url`），避免边缘大文件 `OverSize`。
+- 未指定 `quality` 时自动优先选择体积 `<= 4.5 MB` 的可用清晰度；若需高码率大文件播放，请直接使用 `/api/video/play.m3u8`。
 
 | 参数 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |

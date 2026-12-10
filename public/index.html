@@ -1814,6 +1814,11 @@
         { name: "book_id", label: "书籍 ID (可选)", value: "" },
         { name: "tone_id", label: "音色 ID (0=自动)", value: "0" },
       ]},
+      { id: "audioHls", method: "GET", path: "/api/audio/play.m3u8", desc: "听书 HLS 分片列表(.m3u8)", params: [
+        { name: "item_id", label: "章节 ID (item_id)", value: "" },
+        { name: "book_id", label: "书籍 ID (可选)", value: "" },
+        { name: "tone_id", label: "音色 ID (0=自动)", value: "0" },
+      ]},
       { id: "timepoint", method: "GET", path: "/api/audio/timepoint", desc: "听书时间点", params: [
         { name: "item_id", label: "章节 ID (item_id)", value: "" },
         { name: "tone_id", label: "音色 ID (tone_id)", value: "1" },
@@ -1823,6 +1828,12 @@
         { name: "series_id", label: "短剧 series_id (可选)", value: "" },
         { name: "index", label: "集数索引 (0-based)", value: "0" },
         { name: "quality", label: "清晰度 (360p/480p/540p/720p/1080p)", value: "" },
+      ]},
+      { id: "videoHls", method: "GET", path: "/api/video/play.m3u8", desc: "短剧 HLS 分片列表(.m3u8)", params: [
+        { name: "item_id", label: "剧集 item_id", value: "" },
+        { name: "series_id", label: "短剧 series_id (可选)", value: "" },
+        { name: "index", label: "集数索引 (0-based)", value: "0" },
+        { name: "quality", label: "清晰度 (可选, 建议 720p/540p)", value: "" },
       ]},
       { id: "videoStream", method: "GET", path: "/api/video/stream", desc: "短剧视频流(.mp4)", params: [
         { name: "item_id", label: "剧集 item_id", value: "" },

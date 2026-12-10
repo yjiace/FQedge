@@ -1,7 +1,13 @@
 // Fanqie Novel upstream API client ported from 番茄小说助手.js
 // Runs purely on Web Fetch + Web Crypto APIs (EdgeOne compatible).
 
-import { decryptCencMp4InPlace } from "./cenc.js";
+import {
+  buildHlsSegment,
+  decryptCencMp4InPlace,
+  inspectMp4MoovEnd,
+  parseMp4ForHls,
+  renderHlsPlaylist,
+} from "./cenc.js";
 import {
   decryptChapter,
   decryptComicImage,
@@ -27,6 +33,38 @@ import {
   parseCssMap,
   scopeCss,
 } from "./text.js";
+
+const MEDIA_HLS_MEM_CACHE = new Map();
+const MAX_MEDIA_CACHE_ENTRIES = 32;
+
+function memCacheGet(key) {
+  const entry = MEDIA_HLS_MEM_CACHE.get(key);
+  if (!entry) return null;
+  if (Date.now() > entry.expiresAt) {
+    MEDIA_HLS_MEM_CACHE.delete(key);
+    return null;
+  }
+  return entry.value;
+}
+
+function memCacheSet(key, value, ttlMs = 600_000) {
+  if (MEDIA_HLS_MEM_CACHE.size >= MAX_MEDIA_CACHE_ENTRIES) {
+    const firstKey = MEDIA_HLS_MEM_CACHE.keys().next().value;
+    if (firstKey !== undefined) MEDIA_HLS_MEM_CACHE.delete(firstKey);
+  }
+  MEDIA_HLS_MEM_CACHE.set(key, { value, expiresAt: Date.now() + ttlMs });
+}
+
+function concatUint8(...arrs) {
+  const total = arrs.reduce((s, a) => s + a.byteLength, 0);
+  const out = new Uint8Array(total);
+  let off = 0;
+  for (const a of arrs) {
+    out.set(a, off);
+    off += a.byteLength;
+  }
+  return out;
+}
 
 const BOOK_TAB_TYPE = 1;
 const RESULT_SHOW_TYPE = 110;
@@ -1108,22 +1146,278 @@ export class FanqieClient {
     throw lastErr || new Error("音频流拉取失败");
   }
 
+  async _kvGetJson(key) {
+    const kv = this.deviceManager?.kv;
+    if (!kv) return null;
+    try {
+      const raw = await kv.get(key);
+      return raw ? (typeof raw === "string" ? JSON.parse(raw) : raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async _kvPutJson(key, value, ttlSeconds = 600) {
+    const kv = this.deviceManager?.kv;
+    if (!kv) return;
+    try {
+      await kv.put(key, JSON.stringify(value), { expirationTtl: ttlSeconds });
+    } catch {
+      // ignore kv errors
+    }
+  }
+
+  async _fetchMoovHead(url) {
+    const res1 = await this.fetch(url, {
+      referrerPolicy: "no-referrer",
+      headers: { Range: "bytes=0-262143" },
+    });
+    if (!res1.ok && res1.status !== 206) {
+      throw new Error(`媒体头拉取失败 (HTTP ${res1.status})`);
+    }
+    const part1 = new Uint8Array(await res1.arrayBuffer());
+    const info = inspectMp4MoovEnd(part1);
+    if (info.complete || res1.status === 200 || !info.moovEnd || info.moovEnd <= part1.length) {
+      return part1;
+    }
+    if (info.moovEnd > 2_500_000) {
+      throw new Error(`MP4 moov 头过大 (${info.moovEnd} bytes)`);
+    }
+    const res2 = await this.fetch(url, {
+      referrerPolicy: "no-referrer",
+      headers: { Range: `bytes=${part1.length}-${info.moovEnd - 1}` },
+    });
+    if (!res2.ok && res2.status !== 206) {
+      throw new Error(`媒体头续传失败 (HTTP ${res2.status})`);
+    }
+    const part2 = new Uint8Array(await res2.arrayBuffer());
+    return concatUint8(part1, part2);
+  }
+
+  async _resolveHlsMediaMeta(cacheKey, resolverFn) {
+    const cachedMem = memCacheGet(`hls:${cacheKey}`);
+    if (cachedMem) return cachedMem;
+
+    let pointer = await this._kvGetJson(`fqedge:hls:${cacheKey}`);
+    let mediaUrl = pointer?.url || "";
+    let mediaKey = pointer?.key || "";
+    let moovEnd = Number(pointer?.moovEnd || 0);
+
+    if (!mediaUrl) {
+      const resolved = await resolverFn();
+      mediaUrl = resolved.url;
+      mediaKey = resolved.key || "";
+    }
+
+    let headBuf;
+    if (moovEnd > 0 && moovEnd <= 2_500_000) {
+      const res = await this.fetch(mediaUrl, {
+        referrerPolicy: "no-referrer",
+        headers: { Range: `bytes=0-${moovEnd - 1}` },
+      });
+      if (!res.ok && res.status !== 206) {
+        // CDN link may have expired; re-resolve once
+        const resolved = await resolverFn();
+        mediaUrl = resolved.url;
+        mediaKey = resolved.key || "";
+        headBuf = await this._fetchMoovHead(mediaUrl);
+      } else {
+        headBuf = new Uint8Array(await res.arrayBuffer());
+      }
+    } else {
+      headBuf = await this._fetchMoovHead(mediaUrl);
+    }
+
+    const parsed = parseMp4ForHls(headBuf);
+    const meta = { url: mediaUrl, key: mediaKey, parsed };
+    memCacheSet(`hls:${cacheKey}`, meta, 600_000);
+    await this._kvPutJson(
+      `fqedge:hls:${cacheKey}`,
+      { url: mediaUrl, key: mediaKey, moovEnd: parsed.moovEnd },
+      600
+    );
+    return meta;
+  }
+
+  async _buildMediaHlsSegment(cacheKey, resolverFn, part) {
+    const meta = await this._resolveHlsMediaMeta(cacheKey, resolverFn);
+    if (String(part) === "init") {
+      return { body: meta.parsed.initMp4, contentType: "video/mp4" };
+    }
+    const segIdx = parseInt(String(part), 10);
+    if (!Number.isFinite(segIdx) || segIdx < 0 || segIdx >= meta.parsed.segments.length) {
+      throw new Error(`分片索引不存在: ${part}`);
+    }
+    const seg = meta.parsed.segments[segIdx];
+    const fetchRanges = async (url) =>
+      Promise.all(
+        seg.ranges.map(async (rg) => {
+          const res = await this.fetch(url, {
+            referrerPolicy: "no-referrer",
+            headers: { Range: `bytes=${rg.start}-${rg.end}` },
+          });
+          if (!res.ok && res.status !== 206) {
+            const err = new Error(`分片拉取失败 (HTTP ${res.status})`);
+            err.httpStatus = res.status;
+            throw err;
+          }
+          return new Uint8Array(await res.arrayBuffer());
+        })
+      );
+
+    let rangeBuffers;
+    try {
+      rangeBuffers = await fetchRanges(meta.url);
+    } catch (err) {
+      if (err?.httpStatus === 403 || err?.httpStatus === 410) {
+        MEDIA_HLS_MEM_CACHE.delete(`hls:${cacheKey}`);
+        const resolved = await resolverFn();
+        meta.url = resolved.url;
+        meta.key = resolved.key || "";
+        rangeBuffers = await fetchRanges(meta.url);
+      } else {
+        throw err;
+      }
+    }
+
+    const body = await buildHlsSegment(meta.parsed, segIdx, rangeBuffers, meta.key);
+    return { body, contentType: "video/mp4" };
+  }
+
+  async getAudioHlsPlaylist({ itemId, bookId = "", toneId = "", origin = "", apiKey = "" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const activeTone = toneId || "0";
+    const cacheKey = `a:${cleanItemId}:${activeTone}`;
+    const meta = await this._resolveHlsMediaMeta(cacheKey, async () => {
+      const list = await this.getPlayInfo(cleanItemId, activeTone, { bookId });
+      const entry = list[0];
+      if (!entry || !entry.urls?.length) {
+        throw new Error(`未获取到音频播放地址 (item_id=${cleanItemId})`);
+      }
+      return { url: entry.urls[0], key: entry.is_encrypt ? entry.key : "" };
+    });
+    const qsBase = [
+      `item_id=${encodeURIComponent(cleanItemId)}`,
+      bookId ? `book_id=${encodeURIComponent(bookId)}` : "",
+      `tone_id=${encodeURIComponent(activeTone)}`,
+      apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "",
+    ]
+      .filter(Boolean)
+      .join("&");
+    const base = `${origin}/api/audio/seg.mp4?${qsBase}`;
+    return renderHlsPlaylist(meta.parsed.segments, `${base}&part=init`, (idx) => `${base}&part=${idx}`);
+  }
+
+  async getAudioHlsSegment({ itemId, bookId = "", toneId = "", part = "init" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const activeTone = toneId || "0";
+    const cacheKey = `a:${cleanItemId}:${activeTone}`;
+    return this._buildMediaHlsSegment(
+      cacheKey,
+      async () => {
+        const list = await this.getPlayInfo(cleanItemId, activeTone, { bookId });
+        const entry = list[0];
+        if (!entry || !entry.urls?.length) {
+          throw new Error(`未获取到音频播放地址 (item_id=${cleanItemId})`);
+        }
+        return { url: entry.urls[0], key: entry.is_encrypt ? entry.key : "" };
+      },
+      part
+    );
+  }
+
   async getVideoPlayInfo({ itemId, seriesId = "", episodeIndex = 0, quality = "" } = {}) {
     const cleanItemId = String(itemId || "").trim();
     if (!cleanItemId) throw new Error("缺少必填参数 item_id");
     const idx = Math.max(0, parseInt(String(episodeIndex || 0), 10) || 0);
-    const playback = await this.hongguo.resolvePlayback(cleanItemId, { quality });
-    let publicFallbackUrl = "";
-    if (seriesId && idx < 3) {
-      const fb = await this.hongguo.resolvePublicFallback(seriesId, idx);
-      if (fb?.video_url) publicFallbackUrl = fb.video_url;
+    const shouldCheckFallback = Boolean(seriesId) && idx < 3 && !quality;
+
+    const [pbSettled, fbSettled] = await Promise.allSettled([
+      this.hongguo.resolvePlayback(cleanItemId, { quality }),
+      shouldCheckFallback ? this.hongguo.resolvePublicFallback(seriesId, idx) : Promise.resolve(null),
+    ]);
+    const fb = fbSettled.status === "fulfilled" ? fbSettled.value : null;
+    if (pbSettled.status !== "fulfilled") {
+      if (fb?.video_url) {
+        return {
+          item_id: cleanItemId,
+          series_id: String(seriesId || ""),
+          episode_index: idx,
+          video_url: fb.video_url,
+          public_fallback_url: fb.video_url,
+          definition: "fallback",
+          protected: false,
+          key: "",
+          streams: [],
+        };
+      }
+      throw pbSettled.reason;
     }
+    const playback = pbSettled.value;
+
+    const pbCacheKey = `vpb:${cleanItemId}:${quality || "auto"}`;
+    memCacheSet(pbCacheKey, playback, 600_000);
+    await this._kvPutJson(
+      `fqedge:vpb:${cleanItemId}:${quality || "auto"}`,
+      { url: playback.video_url, backup_url: playback.backup_url, key: playback.protected ? playback.key : "" },
+      600
+    );
+
     return {
       ...playback,
       series_id: String(seriesId || ""),
       episode_index: idx,
-      public_fallback_url: publicFallbackUrl,
+      public_fallback_url: fb?.video_url || "",
     };
+  }
+
+  async _resolveVideoPlaybackCached(itemId, quality = "") {
+    const pbKey = `vpb:${itemId}:${quality || "auto"}`;
+    const cached = memCacheGet(pbKey);
+    if (cached?.video_url) {
+      return { url: cached.video_url, key: cached.protected ? cached.key : "" };
+    }
+    const kvCached = await this._kvGetJson(`fqedge:vpb:${itemId}:${quality || "auto"}`);
+    if (kvCached?.url) {
+      return { url: kvCached.url, key: kvCached.key || "" };
+    }
+    const playback = await this.hongguo.resolvePlayback(itemId, { quality });
+    memCacheSet(pbKey, playback, 600_000);
+    return { url: playback.video_url, key: playback.protected ? playback.key : "" };
+  }
+
+  async getVideoHlsPlaylist({ itemId, quality = "", origin = "", apiKey = "" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const cacheKey = `v:${cleanItemId}:${quality || "auto"}`;
+    const meta = await this._resolveHlsMediaMeta(cacheKey, () =>
+      this._resolveVideoPlaybackCached(cleanItemId, quality)
+    );
+    const qsBase = [
+      `item_id=${encodeURIComponent(cleanItemId)}`,
+      quality ? `quality=${encodeURIComponent(quality)}` : "",
+      apiKey ? `api_key=${encodeURIComponent(apiKey)}` : "",
+    ]
+      .filter(Boolean)
+      .join("&");
+    const base = `${origin}/api/video/seg.mp4?${qsBase}`;
+    return renderHlsPlaylist(meta.parsed.segments, `${base}&part=init`, (idx) => `${base}&part=${idx}`);
+  }
+
+  async getVideoHlsSegment({ itemId, quality = "", part = "init" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const cacheKey = `v:${cleanItemId}:${quality || "auto"}`;
+    return this._buildMediaHlsSegment(
+      cacheKey,
+      () => this.hongguo.resolvePlayback(cleanItemId, { quality }).then((pb) => ({
+        url: pb.video_url,
+        key: pb.protected ? pb.key : "",
+      })),
+      part
+    );
   }
 
   async getVideoStreamPayload({ itemId, seriesId = "", episodeIndex = 0, quality = "" } = {}) {
@@ -1131,32 +1425,37 @@ export class FanqieClient {
     if (!cleanItemId) throw new Error("缺少必填参数 item_id");
     const idx = Math.max(0, parseInt(String(episodeIndex || 0), 10) || 0);
 
-    // For episodes 0..2 when no explicit high-bitrate quality is forced, try unencrypted Hongguo web MP4 first
+    // For episodes 0..2 when no explicit high-bitrate quality is forced, redirect directly to the
+    // unencrypted public CDN MP4 so EdgeOne never hits its ~5MB OverSize payload buffer limit.
     if (seriesId && idx < 3 && !quality) {
       const fb = await this.hongguo.resolvePublicFallback(seriesId, idx);
       if (fb?.video_url) {
-        try {
-          const res = await this.fetch(fb.video_url, { referrerPolicy: "no-referrer" });
-          if (res.ok) {
-            const raw = new Uint8Array(await res.arrayBuffer());
-            return {
-              body: raw,
-              contentType: "video/mp4",
-              item_id: cleanItemId,
-              series_id: String(seriesId),
-              definition: "fallback",
-              codec: "h264",
-              decrypted: false,
-            };
-          }
-        } catch {
-          // fall through to signed video_model/v1
-        }
+        return {
+          redirectUrl: fb.video_url,
+          item_id: cleanItemId,
+          series_id: String(seriesId),
+          definition: "fallback",
+          codec: "h264",
+          decrypted: false,
+        };
       }
     }
 
     const playback = await this.hongguo.resolvePlayback(cleanItemId, { quality });
-    const urls = [playback.video_url, playback.backup_url].filter(Boolean);
+    let targetStream = playback;
+    // EdgeOne Edge Functions enforce ~5MB body limit: when single-file /api/video/stream is used
+    // without explicit quality, auto-pick a stream <= 4.5MB (e.g. 360p) to avoid 502 OverSize.
+    if (!quality && Array.isArray(playback.streams) && playback.streams.length > 0) {
+      const firstStream = playback.streams[0];
+      if (!firstStream.size || firstStream.size > 4_500_000) {
+        const safe = playback.streams.find((s) => s.size > 0 && s.size <= 4_500_000);
+        if (safe) {
+          targetStream = await this.hongguo.resolvePlayback(cleanItemId, { quality: safe.definition });
+        }
+      }
+    }
+
+    const urls = [targetStream.video_url, targetStream.backup_url].filter(Boolean);
     let lastErr = null;
     for (const url of urls) {
       try {
@@ -1166,15 +1465,15 @@ export class FanqieClient {
           continue;
         }
         const raw = new Uint8Array(await res.arrayBuffer());
-        const isDecrypted = Boolean(playback.protected && playback.key);
-        const body = isDecrypted ? await decryptCencMp4InPlace(raw, playback.key) : raw;
+        const isDecrypted = Boolean(targetStream.protected && targetStream.key);
+        const body = isDecrypted ? await decryptCencMp4InPlace(raw, targetStream.key) : raw;
         return {
           body,
           contentType: "video/mp4",
           item_id: cleanItemId,
           series_id: String(seriesId || ""),
-          definition: playback.definition,
-          codec: playback.codec,
+          definition: targetStream.definition,
+          codec: targetStream.codec,
           decrypted: isDecrypted,
         };
       } catch (e) {

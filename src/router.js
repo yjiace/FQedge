@@ -74,11 +74,14 @@ export function getApiManifest() {
       { method: "GET/POST", path: "/api/chapter/batch", params: "item_ids(<=30), book_id, format=raw|text|both", description: "批量解密章节正文" },
       { method: "GET", path: "/api/chapter/info", params: "item_id | item_ids(<=100)", description: "章节元信息" },
       { method: "GET", path: "/api/audio/tones", params: "book_id", description: "听书可用音色列表" },
-      { method: "GET", path: "/api/audio/playinfo", params: "item_id|item_ids, tone_id(可选), book_id(可选)", description: "听书播放地址与解密密钥（兼容流代理地址 stream_url）" },
+      { method: "GET", path: "/api/audio/playinfo", params: "item_id|item_ids, tone_id(可选), book_id(可选)", description: "听书播放地址与解密密钥（兼容 stream_url 与 hls_url）" },
       { method: "GET", path: "/api/audio/stream", params: "item_id, tone_id(可选), book_id(可选)", description: "听书透明解密音频流代理（直接输出可播 .m4a，支持 Range）" },
+      { method: "GET", path: "/api/audio/play.m3u8", params: "item_id, tone_id(可选), book_id(可选)", description: "听书 HLS fMP4 分片播放列表（避免超大音频触及网关大小上限）" },
       { method: "GET", path: "/api/audio/timepoint", params: "item_id, tone_id", description: "听书段落时间戳" },
-      { method: "GET", path: "/api/video/playinfo", params: "item_id, series_id(可选), index(可选), quality=360p|480p|540p|720p|1080p", description: "短剧视频播放信息（含直链、流地址 stream_url 与解密密钥）" },
-      { method: "GET", path: "/api/video/stream", params: "item_id, series_id(可选), index(可选), quality=360p|480p|540p|720p|1080p", description: "短剧透明解密视频流代理（直接输出可播 .mp4，支持 Range）" },
+      { method: "GET", path: "/api/video/playinfo", params: "item_id, series_id(可选), index(可选), quality=360p|480p|540p|720p|1080p", description: "短剧视频播放信息（含直链、hls_url、stream_url 与解密密钥）" },
+      { method: "GET", path: "/api/video/play.m3u8", aliases: ["/api/video/hls.m3u8"], params: "item_id, quality(可选)", description: "短剧 HLS fMP4 分片播放列表（支持全清晰度解密流，每片 <=1.2MB 无 OverSize）" },
+      { method: "GET", path: "/api/video/seg.mp4", params: "item_id, part=init|0|1..., quality(可选)", description: "短剧 HLS fMP4 透明解密分片" },
+      { method: "GET", path: "/api/video/stream", params: "item_id, series_id(可选), index(可选), quality(可选)", description: "短剧直出流（前3集302公开直链，其余自动选<=4.5MB清晰度解密输出）" },
       { method: "GET", path: "/api/comic/image", params: "url, key", description: "漫画加密图片代理与 AES-GCM 解密" },
       { method: "GET/POST", path: "/api/font/decrypt", params: "text, font_id", description: "网页版自定义字体解密" },
       { method: "GET", path: "/api/book/css", params: "uri | css_map, scope", description: "获取书籍样式表" },
@@ -331,10 +334,14 @@ export async function handleRequest(request, env = {}, options = {}) {
       const apiKeyParam = q("api_key") ? `&api_key=${encodeURIComponent(q("api_key"))}` : "";
       const bookParam = bookId ? `&book_id=${encodeURIComponent(bookId)}` : "";
       const list = await client.getPlayInfo(itemIds, toneId, { bookId });
-      const enriched = list.map((item) => ({
-        ...item,
-        stream_url: `${url.origin}/api/audio/stream?item_id=${encodeURIComponent(item.item_id)}&tone_id=${encodeURIComponent(item.tone_id || toneId)}${bookParam}${apiKeyParam}`,
-      }));
+      const enriched = list.map((item) => {
+        const tId = encodeURIComponent(item.tone_id || toneId);
+        return {
+          ...item,
+          stream_url: `${url.origin}/api/audio/stream?item_id=${encodeURIComponent(item.item_id)}&tone_id=${tId}${bookParam}${apiKeyParam}`,
+          hls_url: `${url.origin}/api/audio/play.m3u8?item_id=${encodeURIComponent(item.item_id)}&tone_id=${tId}${bookParam}${apiKeyParam}`,
+        };
+      });
       return ok(enriched);
     }
 
@@ -346,6 +353,33 @@ export async function handleRequest(request, env = {}, options = {}) {
       if (!itemId) return fail("缺少必填参数 item_id", 400);
       const payload = await client.getAudioStreamPayload({ itemId, bookId, toneId });
       return buildRangeResponse(payload.body, payload.contentType, request.headers.get("range") || "", CORS_HEADERS);
+    }
+
+    // 9c. Audiobook HLS fMP4 Playlist & Segments
+    if (path === "/api/audio/play.m3u8" || path === "/api/audio/hls.m3u8") {
+      const itemId = q("item_id") || q("itemId") || q("item_ids");
+      const toneId = q("tone_id") || q("toneId") || "0";
+      const bookId = q("book_id") || q("bookId");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const m3u8 = await client.getAudioHlsPlaylist({ itemId, bookId, toneId, origin: url.origin, apiKey: q("api_key") });
+      return new Response(m3u8, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    if (path === "/api/audio/seg.mp4") {
+      const itemId = q("item_id") || q("itemId");
+      const toneId = q("tone_id") || q("toneId") || "0";
+      const bookId = q("book_id") || q("bookId");
+      const part = q("part", "init");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const seg = await client.getAudioHlsSegment({ itemId, bookId, toneId, part });
+      return buildRangeResponse(seg.body, seg.contentType, request.headers.get("range") || "", CORS_HEADERS);
     }
 
     // 10. Audiobook Timepoints
@@ -365,19 +399,45 @@ export async function handleRequest(request, env = {}, options = {}) {
       const quality = q("quality");
       if (!itemId) return fail("缺少必填参数 item_id", 400);
       const data = await client.getVideoPlayInfo({ itemId, seriesId, episodeIndex: index, quality });
+      const apiKeyParam = q("api_key") ? `&api_key=${encodeURIComponent(q("api_key"))}` : "";
       const extraQs = [
         seriesId ? `series_id=${encodeURIComponent(seriesId)}` : "",
         index !== "" ? `index=${encodeURIComponent(index)}` : "",
         quality ? `quality=${encodeURIComponent(quality)}` : "",
-        q("api_key") ? `api_key=${encodeURIComponent(q("api_key"))}` : "",
       ]
         .filter(Boolean)
         .join("&");
-      const streamUrl = `${url.origin}/api/video/stream?item_id=${encodeURIComponent(data.item_id)}${extraQs ? `&${extraQs}` : ""}`;
-      return ok({ ...data, stream_url: streamUrl });
+      const streamUrl = `${url.origin}/api/video/stream?item_id=${encodeURIComponent(data.item_id)}${extraQs ? `&${extraQs}` : ""}${apiKeyParam}`;
+      const hlsUrl = `${url.origin}/api/video/play.m3u8?item_id=${encodeURIComponent(data.item_id)}${quality ? `&quality=${encodeURIComponent(quality)}` : ""}${apiKeyParam}`;
+      return ok({ ...data, stream_url: streamUrl, hls_url: hlsUrl });
     }
 
-    // 10c. Short Drama Transparent CENC-Decrypted Stream (.mp4)
+    // 10c. Short Drama HLS fMP4 Playlist & On-Demand Decrypted Segments
+    if (path === "/api/video/play.m3u8" || path === "/api/video/hls.m3u8") {
+      const itemId = q("item_id") || q("itemId") || q("episode_id");
+      const quality = q("quality");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const m3u8 = await client.getVideoHlsPlaylist({ itemId, quality, origin: url.origin, apiKey: q("api_key") });
+      return new Response(m3u8, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+          "Cache-Control": "no-store",
+          ...CORS_HEADERS,
+        },
+      });
+    }
+
+    if (path === "/api/video/seg.mp4") {
+      const itemId = q("item_id") || q("itemId") || q("episode_id");
+      const quality = q("quality");
+      const part = q("part", "init");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const seg = await client.getVideoHlsSegment({ itemId, quality, part });
+      return buildRangeResponse(seg.body, seg.contentType, request.headers.get("range") || "", CORS_HEADERS);
+    }
+
+    // 10d. Short Drama Single-File Stream (302 for public fallback; <=4.5MB MP4 otherwise)
     if (path === "/api/video/stream") {
       const itemId = q("item_id") || q("itemId") || q("episode_id");
       const seriesId = q("series_id") || q("seriesId") || q("book_id");
@@ -385,6 +445,16 @@ export async function handleRequest(request, env = {}, options = {}) {
       const quality = q("quality");
       if (!itemId) return fail("缺少必填参数 item_id", 400);
       const payload = await client.getVideoStreamPayload({ itemId, seriesId, episodeIndex: index, quality });
+      if (payload.redirectUrl) {
+        return new Response(null, {
+          status: 302,
+          headers: {
+            Location: payload.redirectUrl,
+            "Cache-Control": "no-store",
+            ...CORS_HEADERS,
+          },
+        });
+      }
       return buildRangeResponse(payload.body, payload.contentType, request.headers.get("range") || "", CORS_HEADERS);
     }
 

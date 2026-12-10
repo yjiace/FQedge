@@ -25,7 +25,7 @@ import { signRequest } from "../src/sign.js";
 import { decryptFontText, listSupportedFonts } from "../src/font.js";
 import { formatDateTime, hdCover, htmlToPlainText, scopeCss } from "../src/text.js";
 import { DeviceManager } from "../src/device.js";
-import { decryptCencMp4InPlace, buildRangeResponse } from "../src/cenc.js";
+import { decryptCencMp4InPlace, buildRangeResponse, inspectMp4MoovEnd, parseMp4ForHls, renderHlsPlaylist, buildHlsSegment } from "../src/cenc.js";
 import { FanqieClient, isAllowedImageUrl } from "../src/client.js";
 import { handleRequest } from "../src/router.js";
 import edgeApiHandler from "../edge-functions/api/[[default]].js";
@@ -898,10 +898,14 @@ test("router & clients: short drama / audio stream / multi-type category & legad
   assert.equal(aStream.status, 206);
   assert.equal(await aStream.text(), "FAKE");
 
-  // 4. Short drama stream public fallback (ep0)
+  // 4. Short drama stream public fallback (ep0 -> 302 redirect) + HLS fMP4 endpoints
   const vStream = await handleRequest(new Request("https://fq.example.com/api/video/stream?item_id=7712759328511364120&series_id=7712756416481610777&index=0"), env, opts);
-  assert.equal(vStream.status, 200);
-  assert.equal(await vStream.text(), "FAKE_MP4_STREAM_BYTES");
+  assert.equal(vStream.status, 302);
+  assert.equal(vStream.headers.get("location"), "https://v26-hgweb.qznovelvod.com/ep0.mp4");
+
+  const vPlayinfo = await handleRequest(new Request("https://fq.example.com/api/video/playinfo?item_id=7712759328511364120&series_id=7712756416481610777&index=0"), env, opts);
+  const vPlayJson = await vPlayinfo.json();
+  assert.ok(vPlayJson.data.hls_url.includes("/api/video/play.m3u8?"));
 
   // 5. legado-e.json distribution (4 specialized sources + valid JS blocks)
   const eRes = await handleRequest(new Request("https://sigma.example.org/api/legado-e.json?api_key=sig-key"), env, opts);
@@ -910,6 +914,8 @@ test("router & clients: short drama / audio stream / multi-type category & legad
   assert.equal(eArr.length, 4);
   assert.deepEqual(eArr.map((s) => s.bookSourceType), [0, 2, 1, 4]);
   assert.equal(new Set(eArr.map((s) => s.bookSourceUrl)).size, 4);
+  const videoSrc = eArr.find((s) => s.bookSourceType === 4);
+  assert.ok(videoSrc.ruleContent.content.includes("d.public_fallback_url || d.hls_url"));
   for (const src of eArr) {
     assert.ok(src.bookSourceUrl.startsWith("https://sigma.example.org#"));
     assert.equal(JSON.parse(src.header)["X-API-Key"], "sig-key");
@@ -922,4 +928,163 @@ test("router & clients: short drama / audio stream / multi-type category & legad
     }
     if (src.loginUrl) new vm.Script(src.loginUrl);
   }
+});
+
+test("cenc & router HLS fMP4: parseMp4ForHls, decrypted seg.mp4 via Range, and /api/video + /api/audio play.m3u8", async () => {
+  const keyHex = "00112233445566778899aabbccddeeff";
+  const keyBytes = new Uint8Array(keyHex.match(/../g).map((h) => parseInt(h, 16)));
+  const iv0 = new Uint8Array([0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08]);
+  const iv1 = new Uint8Array([0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18]);
+  const sample0 = new TextEncoder().encode("SAMPLE_0_PLAINTEXT_FRAME!");
+  const sample1 = new TextEncoder().encode("SAMPLE_1_PLAINTEXT_FRAME!");
+
+  const cryptoKey = await getSubtle().importKey("raw", keyBytes, { name: "AES-CTR" }, false, ["encrypt"]);
+  const encSample = async (iv, plain) => {
+    const ctr = new Uint8Array(16);
+    ctr.set(iv);
+    return new Uint8Array(await getSubtle().encrypt({ name: "AES-CTR", counter: ctr, length: 64 }, cryptoKey, plain));
+  };
+  const enc0 = await encSample(iv0, sample0);
+  const enc1 = await encSample(iv1, sample1);
+
+  const te = new TextEncoder();
+  const box = (type, ...parts) => {
+    const len = 8 + parts.reduce((s, p) => s + p.length, 0);
+    const out = new Uint8Array(len);
+    new DataView(out.buffer).setUint32(0, len, false);
+    out.set(te.encode(type), 4);
+    let o = 8;
+    for (const p of parts) { out.set(p, o); o += p.length; }
+    return out;
+  };
+  const u32 = (n) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n, false);
+    return b;
+  };
+  const tkhdPayload = new Uint8Array(84);
+  new DataView(tkhdPayload.buffer).setUint32(0, 0x00000007, false);
+  new DataView(tkhdPayload.buffer).setUint32(12, 1, false);
+  new DataView(tkhdPayload.buffer).setUint32(20, 2000, false);
+
+  const mvhdPayload = new Uint8Array(100);
+  new DataView(mvhdPayload.buffer).setUint32(12, 1000, false);
+  new DataView(mvhdPayload.buffer).setUint32(16, 2000, false);
+
+  const mdhdPayload = new Uint8Array(24);
+  new DataView(mdhdPayload.buffer).setUint32(12, 44100, false);
+  new DataView(mdhdPayload.buffer).setUint32(16, 44100, false);
+
+  const hdlr = box("hdlr", u32(0), u32(0), te.encode("soun"), u32(0), u32(0), u32(0), te.encode("Sound\0"));
+  const frma = box("frma", te.encode("mp4a"));
+  const sinf = box("sinf", frma);
+  const enca = box("enca", new Uint8Array(28), sinf);
+  const stsd = box("stsd", u32(0), u32(1), enca);
+  const stts = box("stts", u32(0), u32(1), u32(2), u32(22050));
+  const stsz = box("stsz", u32(0), u32(0), u32(2), u32(enc0.length), u32(enc1.length));
+  const stsc = box("stsc", u32(0), u32(1), u32(1), u32(2), u32(1));
+  const stcoPlaceholder = box("stco", u32(0), u32(1), u32(0));
+  const stbl = box("stbl", stsd, stts, stsz, stsc, stcoPlaceholder);
+  const vmhdOrSmhd = box("smhd", u32(0), u32(0));
+  const minf = box("minf", vmhdOrSmhd, stbl);
+  const mdia = box("mdia", box("mdhd", mdhdPayload), hdlr, minf);
+  const senc = box("senc", u32(0), u32(2), iv0, iv1);
+  const trak = box("trak", box("tkhd", tkhdPayload), mdia, senc);
+  const moov = box("moov", box("mvhd", mvhdPayload), trak);
+  const ftyp = box("ftyp", te.encode("isom"), u32(512), te.encode("isommp41"));
+
+  const mdatPayloadOff = ftyp.length + moov.length + 8;
+  const fullMp4 = new Uint8Array(mdatPayloadOff + enc0.length + enc1.length);
+  fullMp4.set(ftyp, 0);
+  fullMp4.set(moov, ftyp.length);
+  const mdat = box("mdat", enc0, enc1);
+  fullMp4.set(mdat, ftyp.length + moov.length);
+  const stcoIdx = Buffer.from(fullMp4).indexOf("stco");
+  new DataView(fullMp4.buffer).setUint32(stcoIdx + 12, mdatPayloadOff, false);
+
+  const probe = inspectMp4MoovEnd(fullMp4);
+  assert.equal(probe.complete, true);
+  assert.equal(probe.moovEnd, ftyp.length + moov.length);
+
+  const parsed = parseMp4ForHls(fullMp4.subarray(0, probe.moovEnd));
+  assert.equal(parsed.segments.length, 1);
+  const initText = Buffer.from(parsed.initMp4).toString("latin1");
+  assert.equal(initText.includes("mvex"), true);
+  assert.equal(initText.includes("trex"), true);
+  assert.equal(initText.includes("mp4a"), true);
+  assert.equal(initText.includes("enca"), false);
+
+  const m3u8 = renderHlsPlaylist(parsed.segments, "https://example.org/init.mp4", (i) => `https://example.org/seg-${i}.mp4`);
+  assert.ok(m3u8.includes("#EXT-X-VERSION:7"));
+  assert.ok(m3u8.includes('#EXT-X-MAP:URI="https://example.org/init.mp4"'));
+  assert.ok(m3u8.includes("https://example.org/seg-0.mp4"));
+
+  const rangeSpec = parsed.segments[0].ranges[0];
+  const segBytes = await buildHlsSegment(parsed, 0, [fullMp4.subarray(rangeSpec.start, rangeSpec.end + 1)], keyHex);
+  const segText = Buffer.from(segBytes).toString("latin1");
+  assert.equal(segText.startsWith("\u0000"), true);
+  assert.ok(segText.includes("styp"));
+  assert.ok(segText.includes("moof"));
+  assert.ok(segText.includes("trun"));
+  assert.ok(segText.includes("SAMPLE_0_PLAINTEXT_FRAME!SAMPLE_1_PLAINTEXT_FRAME!"));
+
+  // Router end-to-end for /api/audio/play.m3u8 & /api/audio/seg.mp4 via Range upstream mock
+  const kvStore = new Map();
+  const env = {
+    FQ_KV: {
+      async get(k) { return kvStore.get(k) || null; },
+      async put(k, v) { kvStore.set(k, v); },
+    },
+  };
+  let upstreamRangeCount = 0;
+  const mockFetch = async (url, init) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/device_register")) {
+      return new Response(JSON.stringify({ device_id_str: "999", install_id_str: "888" }), { status: 200 });
+    }
+    if (u.pathname.includes("/reader/audio/playinfo/")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: [{
+          item_id: "10002",
+          vid: "v_hls_audio",
+          main_url: "https://v3-novelapp.fqnovelvod.com/hls-audio.m4a",
+          is_encrypt: false,
+        }],
+      }));
+    }
+    if (u.hostname === "v3-novelapp.fqnovelvod.com") {
+      const rangeHeader = init?.headers?.Range || init?.headers?.range || "";
+      const m = /^bytes=(\d+)-(\d+)$/.exec(rangeHeader);
+      if (m) {
+        upstreamRangeCount++;
+        const s = Number(m[1]);
+        const e = Math.min(Number(m[2]), fullMp4.length - 1);
+        return new Response(fullMp4.subarray(s, e + 1), {
+          status: 206,
+          headers: {
+            "Content-Type": "audio/mp4",
+            "Content-Range": `bytes ${s}-${e}/${fullMp4.length}`,
+          },
+        });
+      }
+      return new Response(fullMp4, { status: 200, headers: { "Content-Type": "audio/mp4" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const m3u8Res = await handleRequest(new Request("https://fq.example.com/api/audio/play.m3u8?item_id=10002&book_id=7143&tone_id=97"), env, { fetch: mockFetch });
+  assert.equal(m3u8Res.status, 200);
+  const m3u8Text = await m3u8Res.text();
+  assert.ok(m3u8Text.includes('#EXT-X-MAP:URI="https://fq.example.com/api/audio/seg.mp4?'));
+  assert.ok(m3u8Text.includes("part=init"));
+  assert.ok(m3u8Text.includes("part=0"));
+
+  const initSegRes = await handleRequest(new Request("https://fq.example.com/api/audio/seg.mp4?item_id=10002&book_id=7143&tone_id=97&part=init"), env, { fetch: mockFetch });
+  assert.equal(initSegRes.status, 200);
+  assert.equal((await initSegRes.arrayBuffer()).byteLength, parsed.initMp4.byteLength);
+
+  const seg0Res = await handleRequest(new Request("https://fq.example.com/api/audio/seg.mp4?item_id=10002&book_id=7143&tone_id=97&part=0"), env, { fetch: mockFetch });
+  assert.equal(seg0Res.status, 200);
+  assert.ok(upstreamRangeCount >= 2);
 });
