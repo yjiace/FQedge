@@ -236,7 +236,7 @@ curl "https://your-domain.com/api/search/landing"
 | `gender` | 否 | `1` | `1` 男频、`0` 女频、`2` 出版/综合 |
 | `source` | 否 | `app` | `app`（默认优先 App）、`web`（强制 Web 端，支持 5 档细分字数并自动解密字体）、`auto`（传入 Web 专属 5 档字数时自动路由 Web，其余走 App） |
 | `status` | 否 | `all` | 连载状态（兼容 `creation_status`/`book_status`）：`all` 全部、`0` 已完结、`1` 连载中、`3` 今日更新（App 专属） |
-| `word_count` | 否 | `all` | 字数范围（兼容 `word_number`/`word_type`）：<br>- **App 3 档**：`all` 不限、`lt100`（100万以下）、`100-300`（100-300万）、`gt300`（300万以上）<br>- **Web 5 档**：`lt30`（30万以下）、`30-50`（30-50万）、`50-100`（50-100万）、`100-200`（100-200万）、`gt200`（200万以上） |
+| `word_count` | 否 | `all` | 字数范围（兼容 `word_number`/`word_type`）：<br>- **App 6 档**：`all` 不限、`lt30`（30万以内）、`gt30`（30万以上）、`gt50`（50万以上）、`gt100`（100万以上）、`gt200`（200万以上）、`gt300`（300万以上），并向后兼容 `lt100` / `100-300`<br>- **Web 5 档**：`lt30`（30万以下）、`30-50`（30-50万）、`50-100`（50-100万）、`100-200`（100-200万）、`gt200`（200万以上） |
 | `sort` | 否 | `default` | 排序（兼容 `sort_by`）：App 支持 `default` 综合、`hot` 热门、`new` 最新、`score` 评分；Web 支持 `hot` 最热、`new` 最新、`word` 字数 |
 | `page` / `limit` / `offset` | 否 | `1` / `20` | 1-based 页码与每页条数（上限 100）；传 `offset` 时优先使用 `offset` |
 | `raw` | 否 | `0` | 传 `1` 返回上游原始 JSON |

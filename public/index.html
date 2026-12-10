@@ -1253,7 +1253,7 @@
         method: "GET",
         path: "/api/category/books",
         name: "分类书单(App)",
-        build: () => ({ url: "/api/category/books?category_id=7&gender=1&source=app&status=0&word_count=100-300&sort=score&limit=10" }),
+        build: () => ({ url: "/api/category/books?category_id=7&gender=1&source=app&status=0&word_count=gt200&sort=score&limit=10" }),
         check: (j) => {
           const books = Array.isArray(j?.data?.books) ? j.data.books : [];
           return {
@@ -1804,7 +1804,7 @@
         { name: "gender", label: "频道 (1男/0女/2出版)", value: "1" },
         { name: "source", label: "来源 (app/web/auto)", value: "app" },
         { name: "status", label: "状态 (all/0完结/1连载/3今日更新)", value: "all" },
-        { name: "word_count", label: "字数 (App:lt100/100-300/gt300; Web:lt30..gt200)", value: "all" },
+        { name: "word_count", label: "字数 (lt30/gt30/gt50/gt100/gt200/gt300)", value: "all" },
         { name: "sort", label: "排序 (default/hot/new/score/word)", value: "default" },
         { name: "page", label: "页码", value: "1" },
         { name: "limit", label: "每页条数 (<=100)", value: "20" },

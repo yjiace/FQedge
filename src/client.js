@@ -43,6 +43,13 @@ const ALLOWED_IMAGE_DOMAINS = [
 
 const CATEGORY_FILTERS_META = {
   app: {
+    category_labels: [
+      { value: "all", name: "全部" },
+      { value: "主题", name: "主题" },
+      { value: "角色", name: "角色" },
+      { value: "情节", name: "情节" },
+      { value: "主分类", name: "主分类" },
+    ],
     status: [
       { value: "all", name: "全部" },
       { value: "0", name: "已完结" },
@@ -51,8 +58,11 @@ const CATEGORY_FILTERS_META = {
     ],
     word_count: [
       { value: "all", name: "不限" },
-      { value: "lt100", name: "100万以下" },
-      { value: "100-300", name: "100-300万" },
+      { value: "lt30", name: "30万以内" },
+      { value: "gt30", name: "30万以上" },
+      { value: "gt50", name: "50万以上" },
+      { value: "gt100", name: "100万以上" },
+      { value: "gt200", name: "200万以上" },
       { value: "gt300", name: "300万以上" },
     ],
     sort: [
@@ -63,6 +73,13 @@ const CATEGORY_FILTERS_META = {
     ],
   },
   web: {
+    category_labels: [
+      { value: "all", name: "全部" },
+      { value: "主分类", name: "主分类" },
+      { value: "主题", name: "主题" },
+      { value: "角色", name: "角色" },
+      { value: "情节", name: "情节" },
+    ],
     status: [
       { value: "all", name: "全部" },
       { value: "0", name: "已完结" },
@@ -82,6 +99,12 @@ const CATEGORY_FILTERS_META = {
       { value: "word", name: "字数" },
     ],
   },
+};
+
+const APP_DIM_LABELS = {
+  "1048576": "主题",
+  "3145728": "角色",
+  "2097152": "情节",
 };
 
 const WEB_LIBRARY_FONT_ID = "fKts9tCXDjS49UhH";
@@ -118,39 +141,107 @@ function normalizeCategoryStatus(raw) {
 
 function normalizeCategoryWordCount(raw, sourceMode = "app") {
   const s = String(raw ?? "").trim().toLowerCase();
-  if (!s || s === "all" || s === "-1" || s === "9" || s === "不限" || s === "全部") {
-    return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
+  if (!s || s === "all" || s === "-1" || s === "9" || s === "0" || s === "不限" || s === "全部") {
+    return {
+      canonical: s === "0" && sourceMode === "web" ? "lt30" : "all",
+      appValue: s === "0" && sourceMode === "web" ? "4" : "0",
+      webValue: s === "0" && sourceMode === "web" ? "0" : "-1",
+      minWords: 0,
+      maxWords: s === "0" && sourceMode === "web" ? 300000 : Infinity,
+      exactUpstream: true,
+      webOnly: s === "0" && sourceMode === "web",
+    };
   }
-  // Explicit semantic or Chinese ranges
-  if (s === "lt30" || s === "0-30" || s === "30万以下" || (sourceMode === "web" && s === "0")) {
-    return { canonical: "lt30", appValue: "1", webValue: "0", webOnly: true };
+  // App 6-tier word count filters: 30万以内, 30万以上, 50万以上, 100万以上, 200万以上, 300万以上
+  if (s === "lt30" || s === "0-30" || s === "30万以内" || s === "30万以下" || s === "4") {
+    return {
+      canonical: "lt30",
+      appValue: "4",
+      webValue: "0",
+      minWords: 0,
+      maxWords: 300000,
+      exactUpstream: true,
+      webOnly: false,
+    };
   }
-  if (s === "30-50" || s === "30-50万" || (sourceMode === "web" && s === "1")) {
-    return { canonical: "30-50", appValue: "1", webValue: "1", webOnly: true };
+  if (s === "gt30" || s === "30+" || s === "30万以上") {
+    return {
+      canonical: "gt30",
+      appValue: "0",
+      webValue: "-1",
+      minWords: 300000,
+      maxWords: Infinity,
+      exactUpstream: false,
+      webOnly: false,
+    };
   }
-  if (s === "50-100" || s === "50-100万" || (sourceMode === "web" && s === "2")) {
-    return { canonical: "50-100", appValue: "1", webValue: "2", webOnly: true };
+  if (s === "gt50" || s === "50+" || s === "50万以上") {
+    return {
+      canonical: "gt50",
+      appValue: "0",
+      webValue: "-1",
+      minWords: 500000,
+      maxWords: Infinity,
+      exactUpstream: false,
+      webOnly: false,
+    };
   }
-  if (s === "100-200" || s === "100-200万" || (sourceMode === "web" && s === "3")) {
-    return { canonical: "100-200", appValue: "2", webValue: "3", webOnly: true };
+  if (s === "gt100" || s === "100+" || s === "100万以上") {
+    return {
+      canonical: "gt100",
+      appValue: "0",
+      webValue: "-1",
+      minWords: 1000000,
+      maxWords: Infinity,
+      exactUpstream: false,
+      webOnly: false,
+    };
   }
-  if (s === "gt200" || s === "200+" || s === "200万以上" || (sourceMode === "web" && s === "4")) {
-    return { canonical: "gt200", appValue: "3", webValue: "4", webOnly: true };
-  }
-  // App 3-tier ranges
-  if (s === "0") {
-    return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
-  }
-  if (s === "lt100" || s === "0-100" || s === "100万以下" || s === "100万字以下" || s === "1") {
-    return { canonical: "lt100", appValue: "1", webValue: "2", webOnly: false };
-  }
-  if (s === "100-300" || s === "100-300万" || s === "100万-300万" || s === "2") {
-    return { canonical: "100-300", appValue: "2", webValue: "3", webOnly: false };
+  if (s === "gt200" || s === "200+" || s === "200万以上") {
+    return {
+      canonical: "gt200",
+      appValue: "0",
+      webValue: "4",
+      minWords: 2000000,
+      maxWords: Infinity,
+      exactUpstream: false,
+      webOnly: false,
+    };
   }
   if (s === "gt300" || s === "300+" || s === "300万以上" || s === "3") {
-    return { canonical: "gt300", appValue: "3", webValue: "4", webOnly: false };
+    return {
+      canonical: "gt300",
+      appValue: "3",
+      webValue: "4",
+      minWords: 3000000,
+      maxWords: Infinity,
+      exactUpstream: true,
+      webOnly: false,
+    };
   }
-  return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
+  // Legacy App & Web range aliases
+  if (s === "lt100" || s === "0-100" || s === "100万以下" || s === "100万字以下" || s === "1") {
+    if (sourceMode === "web" && s === "1") {
+      return { canonical: "30-50", appValue: "5", webValue: "1", minWords: 300000, maxWords: 500000, exactUpstream: false, webOnly: true };
+    }
+    return { canonical: "lt100", appValue: "1", webValue: "-1", minWords: 0, maxWords: 1000000, exactUpstream: true, webOnly: false };
+  }
+  if (s === "100-300" || s === "100-300万" || s === "100万-300万" || s === "2") {
+    if (sourceMode === "web" && s === "2") {
+      return { canonical: "50-100", appValue: "5", webValue: "2", minWords: 500000, maxWords: 1000000, exactUpstream: false, webOnly: true };
+    }
+    return { canonical: "100-300", appValue: "2", webValue: "-1", minWords: 1000000, maxWords: 3000000, exactUpstream: true, webOnly: false };
+  }
+  if (s === "30-50" || s === "30-50万") {
+    return { canonical: "30-50", appValue: "5", webValue: "1", minWords: 300000, maxWords: 500000, exactUpstream: false, webOnly: true };
+  }
+  if (s === "50-100" || s === "50-100万") {
+    return { canonical: "50-100", appValue: "5", webValue: "2", minWords: 500000, maxWords: 1000000, exactUpstream: false, webOnly: true };
+  }
+  if (s === "100-200" || s === "100-200万") {
+    return { canonical: "100-200", appValue: "2", webValue: "3", minWords: 1000000, maxWords: 2000000, exactUpstream: false, webOnly: true };
+  }
+  return { canonical: "all", appValue: "0", webValue: "-1", minWords: 0, maxWords: Infinity, exactUpstream: true, webOnly: false };
 }
 
 function normalizeCategorySort(raw) {
@@ -909,11 +1000,14 @@ export class FanqieClient {
       if (!cid || !name || seen.has(cid)) continue;
       seen.add(cid);
       const tag = num(it?.tag);
+      const dim = String(it?.dim ?? "");
+      const label = APP_DIM_LABELS[dim] || "主分类";
       categories.push({
         category_id: cid,
         name,
         gender: Number(gender),
-        label: tag === 1 ? "热门" : "分类",
+        label,
+        dim,
         tag,
         cover_url: String(it?.cover || ""),
         description: String(it?.description || ""),
@@ -995,34 +1089,91 @@ export class FanqieClient {
     };
   }
 
-  async _getCategoryBooksApp({ categoryId, gender, statusObj, wordObj, sortObj, limit, offset }) {
-    const j = await this.appGetJson("/bookapi/new_category/landing/v/", {
-      category_id: String(categoryId),
-      gender: String(gender),
-      book_status: statusObj.appValue,
-      word_number: wordObj.appValue,
-      sort_by: sortObj.appValue,
-      limit: String(limit),
-      offset: String(offset),
-    });
-    if (j?.code !== 0 || !j?.data) {
-      throw new Error(j?.message || `App 分类书单获取失败 (code=${j?.code ?? "unknown"})`);
+  async _getCategoryBooksApp({ categoryId, gender, statusObj, wordObj, sortObj, page, limit, offset, hasExplicitOffset }) {
+    const matchesWordRange = (book) => {
+      if (wordObj.minWords > 0 && book.word_count < wordObj.minWords) return false;
+      if (wordObj.maxWords < Infinity && book.word_count >= wordObj.maxWords) return false;
+      return true;
+    };
+
+    const fetchChunk = async (wordNum, chunkLimit, chunkOffset) => {
+      const j = await this.appGetJson("/bookapi/new_category/landing/v/", {
+        category_id: String(categoryId),
+        gender: String(gender),
+        book_status: statusObj.appValue,
+        word_number: String(wordNum),
+        sort_by: sortObj.appValue,
+        limit: String(chunkLimit),
+        offset: String(chunkOffset),
+      });
+      if (j?.code !== 0 || !j?.data) {
+        throw new Error(j?.message || `App 分类书单获取失败 (code=${j?.code ?? "unknown"})`);
+      }
+      const d = j.data;
+      const catName = String(d?.category?.name || d?.category_desc?.name || "");
+      const rawBooks = Array.isArray(d.book_info) ? d.book_info : [];
+      const normalized = rawBooks.map((b) => normalizeAppCategoryBook(b, catName, gender)).filter(Boolean);
+      const rawNextOffset = num(d.offset) > chunkOffset ? num(d.offset) : chunkOffset + normalized.length;
+      return {
+        rawResp: j,
+        catName,
+        rule: d.rule || null,
+        books: normalized,
+        hasMore: Boolean(d.has_more) && normalized.length > 0,
+        nextOffset: rawNextOffset,
+      };
+    };
+
+    if (wordObj.exactUpstream) {
+      const chunk = await fetchChunk(wordObj.appValue, limit, offset);
+      return {
+        usedSource: "app",
+        category_name: chunk.catName,
+        books: chunk.books.filter(matchesWordRange),
+        next_offset: chunk.nextOffset,
+        has_more: chunk.hasMore,
+        rule: chunk.rule,
+        rawResp: chunk.rawResp,
+      };
     }
-    const d = j.data;
-    const catName = String(d?.category?.name || d?.category_desc?.name || "");
-    const rawBooks = Array.isArray(d.book_info) ? d.book_info : [];
-    const books = rawBooks
-      .map((b) => normalizeAppCategoryBook(b, catName, gender))
-      .filter(Boolean);
-    const nextOffset = num(d.offset) > offset ? num(d.offset) : offset + books.length;
+
+    // For App-exposed thresholds without a 1:1 native word_number enum (e.g. gt30, gt50, gt100, gt200),
+    // fetch a deterministic 100-item window per page from word_number=0 (preserving App sort order) and filter accurately.
+    const scanWindow = Math.min(100, Math.max(limit * 2, 60));
+    let scanOffset = hasExplicitOffset ? offset : (page - 1) * scanWindow;
+    let firstChunk = await fetchChunk(wordObj.appValue, scanWindow, scanOffset);
+    let filtered = firstChunk.books.filter(matchesWordRange);
+    let currentNextOffset = firstChunk.nextOffset;
+    let hasMore = firstChunk.hasMore;
+
+    if (filtered.length === 0 && hasMore) {
+      const nextChunk = await fetchChunk(wordObj.appValue, scanWindow, currentNextOffset);
+      filtered = nextChunk.books.filter(matchesWordRange);
+      currentNextOffset = nextChunk.nextOffset;
+      hasMore = nextChunk.hasMore;
+    }
+
+    // Niche category fallback when page 1 of word_number=0 had no >=100万 or >=200万 books
+    if (filtered.length === 0 && page === 1 && (wordObj.canonical === "gt100" || wordObj.canonical === "gt200")) {
+      const bucket2 = await fetchChunk("2", limit, 0);
+      filtered = bucket2.books.filter(matchesWordRange);
+      if (filtered.length === 0) {
+        const bucket3 = await fetchChunk("3", limit, 0);
+        filtered = bucket3.books.filter(matchesWordRange);
+        hasMore = bucket3.hasMore;
+      } else {
+        hasMore = bucket2.hasMore;
+      }
+    }
+
     return {
       usedSource: "app",
-      category_name: catName,
-      books,
-      next_offset: nextOffset,
-      has_more: Boolean(d.has_more) && books.length > 0,
-      rule: d.rule || null,
-      rawResp: j,
+      category_name: firstChunk.catName,
+      books: filtered,
+      next_offset: currentNextOffset,
+      has_more: hasMore,
+      rule: firstChunk.rule,
+      rawResp: firstChunk.rawResp,
     };
   }
 
@@ -1053,15 +1204,20 @@ export class FanqieClient {
     }
     const books = d.book_list
       .map((b) => normalizeWebLibraryBook(b, "", gender))
-      .filter(Boolean);
+      .filter((b) => {
+        if (!b) return false;
+        if (wordObj.minWords > 0 && b.word_count > 0 && b.word_count < wordObj.minWords) return false;
+        if (wordObj.maxWords < Infinity && b.word_count > 0 && b.word_count >= wordObj.maxWords) return false;
+        return true;
+      });
     const totalCount = num(d.total_count);
-    const nextOffset = pageIndex * limit + books.length;
+    const nextOffset = pageIndex * limit + d.book_list.length;
     return {
       usedSource: "web",
       category_name: "",
       books,
       next_offset: nextOffset,
-      has_more: totalCount > 0 ? nextOffset < totalCount : books.length >= limit,
+      has_more: totalCount > 0 ? nextOffset < totalCount : d.book_list.length >= limit,
       total_count: totalCount,
       rule: null,
       rawResp: j,
@@ -1083,17 +1239,17 @@ export class FanqieClient {
     const cleanGender = Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1;
     const cleanLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const cleanPage = Math.max(1, parseInt(page, 10) || 1);
-    const cleanOffset =
-      offset !== undefined && offset !== "" && Number.isFinite(Number(offset))
-        ? Math.max(0, parseInt(offset, 10))
-        : (cleanPage - 1) * cleanLimit;
+    const hasExplicitOffset = offset !== undefined && offset !== "" && Number.isFinite(Number(offset));
+    const cleanOffset = hasExplicitOffset
+      ? Math.max(0, parseInt(offset, 10))
+      : (cleanPage - 1) * cleanLimit;
 
     const reqSource = String(source || "app").toLowerCase();
     const statusObj = normalizeCategoryStatus(status);
     const wordObj = normalizeCategoryWordCount(wordCount, reqSource === "web" ? "web" : "app");
     const sortObj = normalizeCategorySort(sort);
 
-    // `source=auto` routes fine-grained Web 5-tier word_count (lt30/30-50/50-100/100-200/gt200) to Web,
+    // `source=auto` routes fine-grained Web 5-tier word_count (30-50/50-100/100-200) to Web,
     // while `source=app` (default) always prefers App and falls back to Web only on error.
     const preferWeb = reqSource === "web" || (reqSource === "auto" && wordObj.webOnly);
 
@@ -1116,8 +1272,10 @@ export class FanqieClient {
           statusObj,
           wordObj,
           sortObj,
+          page: cleanPage,
           limit: cleanLimit,
           offset: cleanOffset,
+          hasExplicitOffset,
         });
       }
     } else {
@@ -1128,8 +1286,10 @@ export class FanqieClient {
           statusObj,
           wordObj,
           sortObj,
+          page: cleanPage,
           limit: cleanLimit,
           offset: cleanOffset,
+          hasExplicitOffset,
         });
       } catch (err) {
         result = await this._getCategoryBooksWeb({

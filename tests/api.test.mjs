@@ -280,10 +280,12 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
       return new Response(JSON.stringify({
         code: 0,
         data: {
-          hot_category: [{ id: 7, name: "玄幻", tag: 1, cover: "https://p3-novel.byteimg.com/cat7.png" }],
+          hot_category: [{ id: 7, name: "玄幻", tag: 1, dim: "1048576", cover: "https://p3-novel.byteimg.com/cat7.png" }],
           down_category: [
-            { id: 7, name: "玄幻", tag: 1 },
-            { id: 1, name: "都市", tag: 0 },
+            { id: 7, name: "玄幻", tag: 1, dim: "1048576" },
+            { id: 19, name: "系统", tag: 0, dim: "2097152" },
+            { id: 91, name: "多女主", tag: 0, dim: "3145728" },
+            { id: 47, name: "文学小说", tag: 0, dim: "1" },
           ],
         },
       }));
@@ -298,29 +300,69 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
       }));
     }
     if (u.pathname.includes("/bookapi/new_category/landing/v")) {
+      const wn = u.searchParams.get("word_number");
+      const allMockBooks = [
+        {
+          book_id: "7143038691944959001",
+          book_name: "短篇20万",
+          author: "作者1",
+          thumb_url: "https://p3-novel.byteimg.com/cover1.jpg",
+          abstract: "简介1",
+          creation_status: "0",
+          gender: "1",
+          word_number: "200000",
+          score: "8.5",
+          category: "玄幻",
+          last_chapter_title: "第80章",
+          last_chapter_first_pass_time: 1700000000,
+        },
+        {
+          book_id: "7143038691944959002",
+          book_name: "中篇80万",
+          author: "作者2",
+          thumb_url: "https://p3-novel.byteimg.com/cover2.jpg",
+          abstract: "简介2",
+          creation_status: "1",
+          gender: "1",
+          word_number: "800000",
+          score: "9.0",
+          category: "玄幻",
+          last_chapter_title: "第300章",
+          last_chapter_first_pass_time: 1700000000,
+        },
+        {
+          book_id: "7143038691944959011",
+          book_name: "十日终焉",
+          author: "杀虫队队员",
+          thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
+          abstract: "简介",
+          creation_status: "0",
+          gender: "1",
+          word_number: "2200000",
+          score: "9.8",
+          category: "玄幻",
+          last_chapter_title: "第500章",
+          last_chapter_first_pass_time: 1700000000,
+        },
+      ];
+      const filteredMock =
+        wn === "4"
+          ? allMockBooks.filter((b) => Number(b.word_number) < 300000)
+          : wn === "3"
+            ? []
+            : wn === "2"
+              ? allMockBooks.filter((b) => Number(b.word_number) >= 1000000 && Number(b.word_number) < 3000000)
+              : allMockBooks;
       return new Response(JSON.stringify({
         code: 0,
         data: {
           category: { id: 7, name: "玄幻" },
           offset: 10,
-          has_more: true,
-          book_info: [{
-            book_id: "7143038691944959011",
-            book_name: "十日终焉",
-            author: "杀虫队队员",
-            thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
-            abstract: "简介",
-            creation_status: "0",
-            gender: "1",
-            word_number: "2000000",
-            score: "9.8",
-            category: "玄幻",
-            last_chapter_title: "第500章",
-            last_chapter_first_pass_time: 1700000000,
-          }],
+          has_more: false,
+          book_info: filteredMock,
           rule: {
             echo_book_status: u.searchParams.get("book_status"),
-            echo_word_number: u.searchParams.get("word_number"),
+            echo_word_number: wn,
             echo_sort_by: u.searchParams.get("sort_by"),
           },
         },
@@ -436,7 +478,11 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   const catAppJson = await catAppRes.json();
   assert.equal(catAppJson.code, 0);
   assert.equal(catAppJson.data.source, "app");
-  assert.equal(catAppJson.data.categories.length, 2); // deduplicated
+  assert.equal(catAppJson.data.categories.length, 4); // deduplicated with dim labels
+  assert.deepEqual(
+    catAppJson.data.categories.map((c) => c.label),
+    ["主题", "情节", "角色", "主分类"]
+  );
 
   const catWebRes = await handleRequest(
     new Request("https://fq.example.com/api/category/list?gender=1&source=web&api_key=secret-123"),
@@ -447,8 +493,20 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.equal(catWebJson.data.source, "web");
   assert.equal(catWebJson.data.categories[0].label, "主分类");
 
+  // App lt30 -> native word_number=4
+  const booksLt30Res = await handleRequest(
+    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=app&word_count=lt30&api_key=secret-123"),
+    env,
+    opts
+  );
+  const booksLt30Json = await booksLt30Res.json();
+  assert.equal(booksLt30Json.data.upstream_rule.echo_word_number, "4");
+  assert.equal(booksLt30Json.data.books.length, 1);
+  assert.equal(booksLt30Json.data.books[0].book_id, "7143038691944959001");
+
+  // App gt200 -> word_number=0 + server filter >= 2,000,000
   const booksAppRes = await handleRequest(
-    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=app&status=3&word_count=100-300&sort=score&api_key=secret-123"),
+    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=app&status=3&word_count=gt200&sort=score&api_key=secret-123"),
     env,
     opts
   );
@@ -456,9 +514,20 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.equal(booksAppJson.code, 0);
   assert.equal(booksAppJson.data.source, "app");
   assert.equal(booksAppJson.data.upstream_rule.echo_book_status, "3");
-  assert.equal(booksAppJson.data.upstream_rule.echo_word_number, "2");
+  assert.equal(booksAppJson.data.upstream_rule.echo_word_number, "0");
   assert.equal(booksAppJson.data.upstream_rule.echo_sort_by, "12");
+  assert.equal(booksAppJson.data.books.length, 1);
   assert.equal(booksAppJson.data.books[0].title, "十日终焉");
+
+  // App gt50 -> filters out 20万 book, keeps 80万 & 220万
+  const booksGt50Res = await handleRequest(
+    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=app&word_count=gt50&api_key=secret-123"),
+    env,
+    opts
+  );
+  const booksGt50Json = await booksGt50Res.json();
+  assert.equal(booksGt50Json.data.books.length, 2);
+  assert.ok(booksGt50Json.data.books.every((b) => b.word_count >= 500000));
 
   const booksWebRes = await handleRequest(
     new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=auto&status=0&word_count=30-50&sort=word&api_key=secret-123"),
