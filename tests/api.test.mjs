@@ -616,6 +616,11 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.ok(usText.includes('apiKey: "custom-k"'));
   assert.ok(usText.includes("// @connect      demo.example.org"));
   assert.ok(usText.includes("// @downloadURL  https://demo.example.org/api/fqweb-edge-helper.user.js"));
+  new vm.Script(usText);
+  assert.ok(usText.includes("playAudioHlsMse"));
+  assert.ok(usText.includes("item.hls_url"));
+  assert.ok(usText.includes("item.stream_url"));
+  assert.ok(!usText.includes("const srcUrl = item?.urls?.[0]"));
 
   // 9. EdgeOne Pages Function wrappers smoke check (/api and /api/*)
   const apiRootRes = await edgeApiIndexHandler({

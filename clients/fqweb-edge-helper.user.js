@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         番茄小说助手 (EdgeOne 版)
 // @namespace    https://fq.smallyoung.cn
-// @version      1.0.0
+// @version      1.0.1
 // @author       FQWeb EdgeOne
 // @description  基于 FQWeb EdgeOne 服务（fq.smallyoung.cn）的轻量番茄小说助手：去广告与推广、自动解锁小说与漫画章节、网页字体解密、详情页一键下载 TXT/EPUB、阅读页听书与段落同步高亮。
 // @license      GPLv3
@@ -22,7 +22,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.0.0";
+  const SCRIPT_VERSION = "1.0.1";
   const STORAGE_KEY = "fqe_settings_v1";
   const DEFAULT_SETTINGS = {
     apiBase: "https://fq.smallyoung.cn",
@@ -179,7 +179,16 @@
   }
 
   function requestEdge(path, { method = "GET", params = {}, body = null, responseType = "json", timeout = 30000 } = {}) {
-    const url = buildApiUrl(path, params);
+    let url;
+    if (/^https?:\/\//i.test(path)) {
+      const u = new URL(withImageAuth(path));
+      for (const [k, v] of Object.entries(params)) {
+        if (v !== undefined && v !== null && v !== "") u.searchParams.set(k, String(v));
+      }
+      url = u.toString();
+    } else {
+      url = buildApiUrl(path, params);
+    }
     const headers = {};
     if (settings.apiKey) {
       headers["X-API-Key"] = settings.apiKey;
@@ -190,6 +199,16 @@
       payload = typeof body === "string" ? body : JSON.stringify(body);
     }
 
+    const parseErrBody = (rawText, status) => {
+      try {
+        const j = JSON.parse(rawText || "{}");
+        if (j?.message) return `${j.message} (HTTP ${status})`;
+      } catch {
+        // ignore JSON parse failure
+      }
+      return rawText?.slice(0, 120) || `HTTP ${status}`;
+    };
+
     if (typeof GM_xmlhttpRequest === "function") {
       return new Promise((resolve, reject) => {
         GM_xmlhttpRequest({
@@ -197,11 +216,22 @@
           url,
           headers,
           data: payload,
+          responseType: responseType === "arraybuffer" ? "arraybuffer" : undefined,
           timeout,
           onload(res) {
+            if (responseType === "arraybuffer") {
+              const buf = res.response instanceof ArrayBuffer ? new Uint8Array(res.response) : new Uint8Array(0);
+              if (res.status >= 200 && res.status < 300) {
+                resolve(buf);
+              } else {
+                const txt = buf.length ? new TextDecoder().decode(buf) : res.responseText || "";
+                reject(new Error(parseErrBody(txt, res.status)));
+              }
+              return;
+            }
             if (responseType === "text") {
               if (res.status >= 200 && res.status < 300) resolve(res.responseText);
-              else reject(new Error(`HTTP ${res.status}: ${res.responseText?.slice(0, 120) || "请求失败"}`));
+              else reject(new Error(parseErrBody(res.responseText, res.status)));
               return;
             }
             try {
@@ -226,9 +256,14 @@
     }
 
     return fetch(url, { method, headers, body: payload }).then(async (res) => {
+      if (responseType === "arraybuffer") {
+        const buf = new Uint8Array(await res.arrayBuffer());
+        if (!res.ok) throw new Error(parseErrBody(new TextDecoder().decode(buf), res.status));
+        return buf;
+      }
       if (responseType === "text") {
         const txt = await res.text();
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        if (!res.ok) throw new Error(parseErrBody(txt, res.status));
         return txt;
       }
       const json = await res.json();
@@ -1165,16 +1200,31 @@
 
   const audioState = {
     open: false,
+    tonesBookId: "",
     tones: [],
     toneId: "",
     timepoints: [],
+    lastHighlightKey: "",
     panel: null,
     audioEl: null,
     statusEl: null,
     selectEl: null,
+    rateEl: null,
+    session: null,
   };
 
+  function cleanupAudioSession() {
+    if (audioState.session) {
+      audioState.session.aborted = true;
+      if (typeof audioState.session.cleanup === "function") {
+        try { audioState.session.cleanup(); } catch {}
+      }
+      audioState.session = null;
+    }
+  }
+
   function clearParaHighlight() {
+    audioState.lastHighlightKey = "";
     document.querySelectorAll(".fqe-para-active").forEach((el) => el.classList.remove("fqe-para-active"));
   }
 
@@ -1182,27 +1232,267 @@
     if (!audioState.timepoints.length) return;
     const hit = audioState.timepoints.find((tp) => ms >= tp.startms && ms <= tp.endms);
     if (!hit) return;
+    const key = hit.is_title ? "title" : `p:${hit.startidx}`;
+    if (key === audioState.lastHighlightKey) return;
     clearParaHighlight();
+    audioState.lastHighlightKey = key;
     if (hit.is_title) {
       document.querySelector("h1.muye-reader-title")?.classList.add("fqe-para-active");
       return;
     }
-    const paras = document.querySelectorAll(`#${READER_CONTAINER_ID} p`);
+    const paras = document.querySelectorAll(`#${READER_CONTAINER_ID} p, div.muye-reader-content:not(.fqe-hide) p`);
     const target = paras[hit.startidx];
     if (target) {
       target.classList.add("fqe-para-active");
+      target.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }
   }
 
   function closeAudioPanel() {
     audioState.open = false;
+    cleanupAudioSession();
     clearParaHighlight();
     if (audioState.audioEl) {
       audioState.audioEl.pause();
-      audioState.audioEl.src = "";
+      audioState.audioEl.removeAttribute("src");
+      audioState.audioEl.load();
     }
     audioState.panel?.remove();
     audioState.panel = null;
+    audioState.audioEl = null;
+    audioState.statusEl = null;
+    audioState.selectEl = null;
+    audioState.rateEl = null;
+  }
+
+  function resolveAudioBookId() {
+    if (currentBook?.book_id) return String(currentBook.book_id);
+    if (currentChapterData?.novel_data?.book_id) return String(currentChapterData.novel_data.book_id);
+    try {
+      const stateId = unsafeWindow.__INITIAL_STATE__?.reader?.chapterData?.bookId;
+      if (stateId) return String(stateId);
+    } catch {}
+    const linkHref = document.querySelector('a[href*="/page/"]')?.getAttribute("href") || "";
+    const m = linkHref.match(/\/page\/(\d+)/);
+    return m ? m[1] : "";
+  }
+
+  function parseAudioM3u8(m3u8Text, baseUrl) {
+    let initUrl = "";
+    const segments = [];
+    let nextDur = 0;
+    let cursor = 0;
+    for (const rawLine of String(m3u8Text || "").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (line.startsWith("#EXT-X-MAP:")) {
+        const m = /URI="([^"]+)"/.exec(line);
+        if (m) initUrl = new URL(m[1], baseUrl).toString();
+      } else if (line.startsWith("#EXTINF:")) {
+        nextDur = parseFloat(line.slice(8)) || 0;
+      } else if (!line.startsWith("#")) {
+        const dur = nextDur > 0 ? nextDur : 10;
+        segments.push({
+          index: segments.length,
+          url: new URL(line, baseUrl).toString(),
+          duration: dur,
+          start: cursor,
+          end: cursor + dur,
+        });
+        cursor += dur;
+        nextDur = 0;
+      }
+    }
+    return { initUrl, segments, totalDuration: cursor };
+  }
+
+  function detectAudioMp4Mime(initBytes) {
+    if (typeof MediaSource === "undefined") return "";
+    let ascii = "";
+    for (let i = 0; i < initBytes.length; i++) {
+      const c = initBytes[i];
+      ascii += c >= 32 && c < 127 ? String.fromCharCode(c) : " ";
+    }
+    const candidates = [];
+    if (ascii.includes("Opus")) candidates.push('audio/mp4; codecs="opus"');
+    if (ascii.includes("fLaC")) candidates.push('audio/mp4; codecs="flac"');
+    if (ascii.includes("ec-3")) candidates.push('audio/mp4; codecs="ec-3"');
+    if (ascii.includes("ac-3")) candidates.push('audio/mp4; codecs="ac-3"');
+    candidates.push('audio/mp4; codecs="mp4a.40.2"');
+    candidates.push('audio/mp4; codecs="mp4a.40.5"');
+    candidates.push("audio/mp4");
+    return candidates.find((c) => MediaSource.isTypeSupported(c)) || "";
+  }
+
+  async function playAudioHlsMse(audioEl, hlsUrl, session, onReady) {
+    const m3u8Text = await requestEdge(hlsUrl, { responseType: "text", timeout: 20000 });
+    if (session.aborted) return;
+
+    const playlist = parseAudioM3u8(m3u8Text, hlsUrl);
+    if (!playlist.initUrl || playlist.segments.length === 0) {
+      throw new Error("HLS 播放列表为空");
+    }
+
+    const initBytes = await requestEdge(playlist.initUrl, { responseType: "arraybuffer", timeout: 20000 });
+    if (session.aborted) return;
+
+    const mime = detectAudioMp4Mime(initBytes);
+    if (!mime) {
+      throw new Error("浏览器 MSE 不支持当前音频编码");
+    }
+
+    const ms = new MediaSource();
+    const objectUrl = URL.createObjectURL(ms);
+    let sourceBuffer = null;
+    let pumping = false;
+    let pendingSeekIdx = -1;
+    let firstSegAppended = false;
+    const loaded = new Set();
+
+    const waitMsOpen = new Promise((resolve, reject) => {
+      ms.addEventListener("sourceopen", resolve, { once: true });
+      ms.addEventListener("error", () => reject(new Error("MediaSource 初始化失败")), { once: true });
+    });
+
+    session.cleanup = () => {
+      try { audioEl.removeEventListener("timeupdate", onPumpTrigger); } catch {}
+      try { audioEl.removeEventListener("seeking", onSeeking); } catch {}
+      try {
+        if (ms.readyState === "open") {
+          if (sourceBuffer?.updating) sourceBuffer.abort();
+          ms.endOfStream();
+        }
+      } catch {}
+      try { URL.revokeObjectURL(objectUrl); } catch {}
+    };
+
+    const appendBytes = (u8) =>
+      new Promise((resolve, reject) => {
+        if (session.aborted || ms.readyState !== "open" || !sourceBuffer) {
+          resolve(false);
+          return;
+        }
+        const run = () => {
+          if (session.aborted || ms.readyState !== "open") {
+            resolve(false);
+            return;
+          }
+          const onEnd = () => {
+            sourceBuffer.removeEventListener("updateend", onEnd);
+            sourceBuffer.removeEventListener("error", onErr);
+            resolve(true);
+          };
+          const onErr = () => {
+            sourceBuffer.removeEventListener("updateend", onEnd);
+            sourceBuffer.removeEventListener("error", onErr);
+            reject(new Error("SourceBuffer 写入失败"));
+          };
+          sourceBuffer.addEventListener("updateend", onEnd, { once: true });
+          sourceBuffer.addEventListener("error", onErr, { once: true });
+          sourceBuffer.appendBuffer(u8);
+        };
+        if (sourceBuffer.updating) {
+          sourceBuffer.addEventListener("updateend", run, { once: true });
+        } else {
+          run();
+        }
+      });
+
+    const findSegAtTime = (sec) => {
+      for (let i = 0; i < playlist.segments.length; i++) {
+        if (sec < playlist.segments[i].end) return i;
+      }
+      return Math.max(0, playlist.segments.length - 1);
+    };
+
+    const pump = async () => {
+      if (pumping || session.aborted || ms.readyState !== "open" || !sourceBuffer) return;
+      pumping = true;
+      try {
+        while (!session.aborted && ms.readyState === "open") {
+          let nextIdx = -1;
+          if (pendingSeekIdx >= 0) {
+            nextIdx = pendingSeekIdx;
+            pendingSeekIdx = -1;
+            if (loaded.has(nextIdx)) continue;
+          } else {
+            const cur = audioEl.currentTime || 0;
+            const curIdx = findSegAtTime(cur);
+            for (let i = curIdx; i < playlist.segments.length; i++) {
+              const seg = playlist.segments[i];
+              if (!loaded.has(i)) {
+                // Keep ~40s buffered ahead of playback cursor
+                if (i === curIdx || seg.start <= cur + 40) nextIdx = i;
+                break;
+              }
+            }
+            if (nextIdx === -1) {
+              // Backfill earlier gaps once ahead buffer is healthy so endOfStream completes cleanly
+              for (let i = 0; i < curIdx; i++) {
+                if (!loaded.has(i)) {
+                  nextIdx = i;
+                  break;
+                }
+              }
+            }
+          }
+
+          if (nextIdx === -1) {
+            if (loaded.size >= playlist.segments.length && ms.readyState === "open" && !sourceBuffer.updating) {
+              try { ms.endOfStream(); } catch {}
+            }
+            break;
+          }
+
+          const seg = playlist.segments[nextIdx];
+          const segBytes = await requestEdge(seg.url, { responseType: "arraybuffer", timeout: 25000 });
+          if (session.aborted || ms.readyState !== "open") break;
+
+          const appended = await appendBytes(segBytes);
+          if (!appended || session.aborted) break;
+          loaded.add(nextIdx);
+
+          if (!firstSegAppended) {
+            firstSegAppended = true;
+            if (typeof onReady === "function") onReady();
+          }
+        }
+      } catch (err) {
+        if (!session.aborted && audioState.statusEl) {
+          audioState.statusEl.textContent = `音频分段加载异常：${err.message || err}`;
+        }
+      } finally {
+        pumping = false;
+      }
+    };
+
+    const onPumpTrigger = () => {
+      if (!session.aborted) void pump();
+    };
+    const onSeeking = () => {
+      if (session.aborted) return;
+      const targetIdx = findSegAtTime(audioEl.currentTime || 0);
+      if (!loaded.has(targetIdx)) {
+        pendingSeekIdx = targetIdx;
+      }
+      void pump();
+    };
+
+    audioEl.addEventListener("timeupdate", onPumpTrigger);
+    audioEl.addEventListener("seeking", onSeeking);
+    audioEl.src = objectUrl;
+
+    await waitMsOpen;
+    if (session.aborted) return;
+
+    if (Number.isFinite(playlist.totalDuration) && playlist.totalDuration > 0) {
+      try { ms.duration = playlist.totalDuration; } catch {}
+    }
+    sourceBuffer = ms.addSourceBuffer(mime);
+    await appendBytes(initBytes);
+    if (session.aborted) return;
+
+    await pump();
   }
 
   async function toggleAudioPanel() {
@@ -1247,8 +1537,16 @@
     rateEl.addEventListener("change", () => {
       audioEl.playbackRate = Number(rateEl.value) || 1;
     });
+    audioEl.addEventListener("loadedmetadata", () => {
+      audioEl.playbackRate = Number(rateEl.value) || 1;
+    });
     audioEl.addEventListener("timeupdate", () => {
       highlightParagraphByTime(audioEl.currentTime * 1000);
+    });
+    audioEl.addEventListener("error", () => {
+      if (!audioState.open || !audioState.session || audioState.session.aborted) return;
+      const errCode = audioEl.error?.code || 0;
+      statusEl.textContent = `音频播放失败（错误码 ${errCode}），可切换音色或确认 EdgeOne 服务已更新部署。`;
     });
 
     document.body.appendChild(panel);
@@ -1256,6 +1554,7 @@
     audioState.audioEl = audioEl;
     audioState.statusEl = statusEl;
     audioState.selectEl = selectEl;
+    audioState.rateEl = rateEl;
 
     await loadAudioChapter(itemId);
   }
@@ -1267,19 +1566,24 @@
     const audioEl = audioState.audioEl;
     if (!statusEl || !selectEl || !audioEl) return;
 
+    cleanupAudioSession();
+    clearParaHighlight();
+    const session = { aborted: false, cleanup: null };
+    audioState.session = session;
+
     try {
-      const bookId =
-        currentBook?.book_id ||
-        currentChapterData?.novel_data?.book_id ||
-        unsafeWindow.__INITIAL_STATE__?.reader?.chapterData?.bookId ||
-        "";
-      if (bookId && audioState.tones.length === 0) {
-        const tones = await requestEdge("/api/audio/tones", { params: { book_id: bookId } });
+      const bookId = resolveAudioBookId();
+      if (bookId && audioState.tonesBookId !== bookId) {
+        audioState.tonesBookId = bookId;
+        audioState.tones = [];
+        audioState.toneId = "";
+        const tones = await requestEdge("/api/audio/tones", { params: { book_id: bookId } }).catch(() => []);
+        if (session.aborted) return;
         audioState.tones = Array.isArray(tones) ? tones : [];
         selectEl.innerHTML = "";
         if (audioState.tones.length === 0) {
-          selectEl.innerHTML = `<option value="1">默认音色 (1)</option>`;
-          audioState.toneId = "1";
+          selectEl.innerHTML = `<option value="0">自动默认音色</option>`;
+          audioState.toneId = "0";
         } else {
           for (const t of audioState.tones) {
             const opt = document.createElement("option");
@@ -1287,34 +1591,81 @@
             opt.textContent = t.name || `音色 ${t.id}`;
             selectEl.appendChild(opt);
           }
-          if (!audioState.toneId) audioState.toneId = String(audioState.tones[0].id);
+          audioState.toneId = String(audioState.tones[0].id);
           selectEl.value = audioState.toneId;
         }
+      } else if (!bookId && selectEl.options.length <= 1) {
+        selectEl.innerHTML = `<option value="0">自动默认音色</option>`;
+        if (!audioState.toneId) audioState.toneId = "0";
       }
 
-      const toneId = audioState.toneId || "1";
+      const toneId = audioState.toneId || "0";
       statusEl.textContent = "正在获取播放流与时间轴...";
-      const [playList, timepoints] = await Promise.all([
-        requestEdge("/api/audio/playinfo", { params: { item_id: itemId, tone_id: toneId } }),
-        requestEdge("/api/audio/timepoint", { params: { item_id: itemId, tone_id: toneId } }).catch(() => []),
-      ]);
-      audioState.timepoints = Array.isArray(timepoints) ? timepoints : [];
+      const playList = await requestEdge("/api/audio/playinfo", {
+        params: { item_id: itemId, tone_id: toneId, book_id: bookId },
+      });
+      if (session.aborted) return;
 
       const item = Array.isArray(playList) ? playList[0] : null;
-      const srcUrl = item?.urls?.[0];
-      if (!srcUrl) {
+      if (!item || (!item.hls_url && !item.stream_url && !item.urls?.[0])) {
         statusEl.textContent = "未获取到该章节的音频地址";
         return;
       }
 
-      if (item.is_encrypt) {
-        statusEl.textContent = `该音色音频流为加密封装（已解密密钥: ${item.key ? item.key.slice(0, 8) + "..." : "无"}），浏览器原生播放器可能无法直接解码。`;
-      } else {
-        statusEl.textContent = `已就绪（时间轴段落：${audioState.timepoints.length}）`;
+      const actualToneId = String(item.tone_id || toneId);
+      if (actualToneId !== audioState.toneId && Array.from(selectEl.options).some((o) => o.value === actualToneId)) {
+        audioState.toneId = actualToneId;
+        selectEl.value = actualToneId;
       }
-      audioEl.src = srcUrl;
-      audioEl.play().catch(() => {});
+
+      const timepoints = await requestEdge("/api/audio/timepoint", {
+        params: { item_id: itemId, tone_id: actualToneId },
+      }).catch(() => []);
+      if (session.aborted) return;
+      audioState.timepoints = Array.isArray(timepoints) ? timepoints : [];
+
+      const applyReadyUi = () => {
+        if (session.aborted) return;
+        statusEl.textContent = `已就绪（时间轴段落：${audioState.timepoints.length}）`;
+        audioEl.playbackRate = Number(audioState.rateEl?.value) || 1;
+        audioEl.play().catch(() => {});
+      };
+
+      // 1. 优先使用按需切片解密 HLS (fMP4 + MSE)，避开 EdgeOne ~5MB OverSize 且支持断点/跳段
+      if (item.hls_url && typeof MediaSource !== "undefined") {
+        try {
+          statusEl.textContent = "正在缓冲分段音频...";
+          await playAudioHlsMse(audioEl, item.hls_url, session, applyReadyUi);
+          return;
+        } catch (mseErr) {
+          if (session.aborted) return;
+          cleanupAudioSession();
+          audioState.session = session;
+          console.warn("[fqe:audio] MSE 播放回退到流代理:", mseErr);
+        }
+      }
+
+      // 2. Safari / 原生 HLS 播放列表支持
+      if (item.hls_url && audioEl.canPlayType("application/vnd.apple.mpegurl")) {
+        audioEl.src = withImageAuth(item.hls_url);
+        applyReadyUi();
+        return;
+      }
+
+      // 3. 回退到 EdgeOne 服务端解密单文件流（注：超过 ~5MB 的长章节需先将 EdgeOne 升级到包含 play.m3u8 的版本）
+      const fallbackUrl = item.stream_url
+        ? withImageAuth(item.stream_url)
+        : !item.is_encrypt
+          ? item.urls?.[0] || ""
+          : "";
+      if (!fallbackUrl) {
+        statusEl.textContent = "该音色为加密流且服务未启用 HLS 分片，请升级 EdgeOne 后端";
+        return;
+      }
+      audioEl.src = fallbackUrl;
+      applyReadyUi();
     } catch (err) {
+      if (session.aborted) return;
       statusEl.textContent = `听书加载失败：${err.message || err}`;
     }
   }
