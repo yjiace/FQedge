@@ -80,8 +80,10 @@
 | 系统 | `GET` | `/api/health` | `/health` | 无 | 健康检查、设备脱敏状态、KV 状态与支持字体列表 |
 | 运维 | `GET` | `/api/device/info` | - | 无 | 查看当前注册设备、密钥状态与完整硬件指纹（支持 `init=1` 自动初始化） |
 | 运维 | `POST` | `/api/device/refresh` | - | 无 | 强制丢弃旧设备并重新注册新设备与密钥 |
-| 搜索 | `GET` | `/api/search` | `/search` | 60s | 搜索书籍 / 听书 / 漫画 / 短剧 / 圈子 |
+| 搜索 | `GET` | `/api/search` | `/search` | 60s | 搜索（`1` 综合 / `2` 听书 / `3` 书籍 / `5` 全文 / `8` 漫画） |
 | 搜索 | `GET` | `/api/search/landing` | - | 300s | 搜索页热搜词与推荐书籍 |
+| 发现 | `GET` | `/api/category/list` | - | 1800s | 统一分类列表（默认 App 端，支持 `source=app\|web` 与自动降级） |
+| 发现 | `GET` | `/api/category/books` | - | 120s | 统一分类书单（默认 App 端，兼容 Web 端并统一筛选参数与返回结构） |
 | 书籍 | `GET` | `/api/book/info` | `/info` | 300s | 获取书籍详情（可选附带完整目录） |
 | 书籍 | `GET` | `/api/book/catalog` | `/catalog` | 300s | 获取书籍分卷与全部章节目录 |
 | 书籍 | `GET` | `/api/book/css` | - | 86400s | 拉取书籍样式表并支持选择器作用域化 |
@@ -175,7 +177,7 @@ curl -X POST "https://your-domain.com/api/device/refresh" \
 | `query` | 是 | - | 搜索关键词（也支持别名 `q`、`keyword`） |
 | `passback` | 否 | `0` | 分页游标（使用上次返回的 `next_passback` 翻页） |
 | `page` | 否 | `1` | 兼容原 FQWeb 页码参数（未传 `passback` 时换算为 `(page - 1) * 10`） |
-| `tab_type` | 否 | `1` | 频道分类：`1` 书籍、`2` 听书、`3` 漫画、`5` 短剧、`8` 圈子 |
+| `tab_type` | 否 | `1` | 频道分类：`1` 综合（唯一支持 `selected_items` 筛选）、`2` 听书、`3` 书籍、`5` 全文、`8` 漫画 |
 | `selected_items` | 否 | 空 | 筛选条件 ID（逗号分隔，仅 `tab_type=1` 生效，来源见返回中的 `selector_rows`） |
 | `raw` | 否 | `0` | 传 `1` 或 `true` 直接返回上游原始 JSON |
 
@@ -213,6 +215,31 @@ curl "https://your-domain.com/api/search/landing"
   }
 ]
 ```
+
+### 4.3 统一分类列表 `GET /api/category/list`
+
+默认走 **App 端** `/reading/bookapi/new_category/front/v/`（失败自动降级 Web 端 `category_list/v0/`），同时支持 `source=web` 拉取带 `主分类/主题/角色/情节` 标签的网页分类。
+
+| 参数 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `gender` | 否 | `1` | 频道：`1` 男频、`0` 女频、`2` 出版/综合、`all` 合并男女频 |
+| `source` | 否 | `app` | 数据源：`app`（默认，失败降级 web）或 `web`（失败降级 app） |
+| `raw` | 否 | `0` | 传 `1` 直接返回上游原始 JSON |
+
+### 4.4 统一分类书单 `GET /api/category/books`
+
+默认走 **App 端** `/reading/bookapi/new_category/landing/v/`（失败自动降级 Web 端 `library/book_list/v0/` 并自动解密网页字体），统一两端的筛选参数与输出结构。
+
+| 参数 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `category_id` | 是 | - | 分类 ID（兼容 `categoryId`） |
+| `gender` | 否 | `1` | `1` 男频、`0` 女频、`2` 出版/综合 |
+| `source` | 否 | `app` | `app`（默认优先 App）、`web`（强制 Web 端，支持 5 档细分字数并自动解密字体）、`auto`（传入 Web 专属 5 档字数时自动路由 Web，其余走 App） |
+| `status` | 否 | `all` | 连载状态（兼容 `creation_status`/`book_status`）：`all` 全部、`0` 已完结、`1` 连载中、`3` 今日更新（App 专属） |
+| `word_count` | 否 | `all` | 字数范围（兼容 `word_number`/`word_type`）：<br>- **App 3 档**：`all` 不限、`lt100`（100万以下）、`100-300`（100-300万）、`gt300`（300万以上）<br>- **Web 5 档**：`lt30`（30万以下）、`30-50`（30-50万）、`50-100`（50-100万）、`100-200`（100-200万）、`gt200`（200万以上） |
+| `sort` | 否 | `default` | 排序（兼容 `sort_by`）：App 支持 `default` 综合、`hot` 热门、`new` 最新、`score` 评分；Web 支持 `hot` 最热、`new` 最新、`word` 字数 |
+| `page` / `limit` / `offset` | 否 | `1` / `20` | 1-based 页码与每页条数（上限 100）；传 `offset` 时优先使用 `offset` |
+| `raw` | 否 | `0` | 传 `1` 返回上游原始 JSON |
 
 ---
 

@@ -65,6 +65,8 @@ export function getApiManifest() {
       { method: "POST", path: "/api/device/refresh", description: "强制重新注册匿名设备与密钥" },
       { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type, selected_items, raw" },
       { method: "GET", path: "/api/search/landing", params: "raw", description: "热搜词与搜索推荐" },
+      { method: "GET", path: "/api/category/list", params: "gender=1|0|2|all, source=app|web, raw", description: "统一分类列表（默认 App 端，兼容 Web 端）" },
+      { method: "GET", path: "/api/category/books", params: "category_id, gender, source=app|web|auto, status, word_count, sort, page, limit, offset, raw", description: "统一分类书单（默认 App 端，兼容 Web 端并统一筛选参数与返回结构）" },
       { method: "GET", path: "/api/book/info", aliases: ["/info"], params: "book_id, with_catalog, raw", description: "书籍详情" },
       { method: "GET", path: "/api/book/catalog", aliases: ["/catalog"], params: "book_id, raw", description: "书籍目录与分卷" },
       { method: "GET", path: "/api/chapter/content", aliases: ["/content"], params: "item_id, format=raw|text|both", description: "单章解密正文（小说/漫画）" },
@@ -195,6 +197,42 @@ export async function handleRequest(request, env = {}, options = {}) {
     if (path === "/api/search/landing") {
       const data = await client.getSearchLanding({ raw: isRaw });
       return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=300" });
+    }
+
+    // 2b. Unified Category List (App primary, Web compatible)
+    if (path === "/api/category/list") {
+      const gender = q("gender", "1");
+      const source = q("source", "app");
+      const data = await client.getCategoryList({ gender, source, raw: isRaw });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=1800" });
+    }
+
+    // 2c. Unified Category Books / Discovery (App primary, Web compatible)
+    if (path === "/api/category/books") {
+      const categoryId = q("category_id") || q("categoryId");
+      if (!categoryId) return fail("缺少必填参数 category_id", 400);
+      const gender = q("gender", "1");
+      const source = q("source", "app");
+      const status = q("status") || q("creation_status") || q("book_status") || "all";
+      const wordCount = q("word_count") || q("word_number") || q("word_type") || "all";
+      const sort = q("sort") || q("sort_by") || "default";
+      const page = parseInt(q("page") || "1", 10) || 1;
+      const limit = parseInt(q("limit") || "20", 10) || 20;
+      const offsetParam = q("offset");
+      const offset = offsetParam !== "" ? parseInt(offsetParam, 10) : undefined;
+      const data = await client.getCategoryBooks({
+        categoryId,
+        gender,
+        source,
+        status,
+        wordCount,
+        sort,
+        page,
+        limit,
+        offset,
+        raw: isRaw,
+      });
+      return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=120" });
     }
 
     // 3. Book Info

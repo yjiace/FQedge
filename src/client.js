@@ -14,10 +14,12 @@ import {
   buildAppQuery,
   getSharedDeviceManager,
 } from "./device.js";
+import { decryptFontText } from "./font.js";
 import { signRequest } from "./sign.js";
 import {
   extractBookMeta,
   formatDateTime,
+  hdCover,
   htmlToPlainText,
   mappingCreationStatus,
   parseCssMap,
@@ -38,6 +40,192 @@ const ALLOWED_IMAGE_DOMAINS = [
   "fanqienovel.com",
   "snssdk.com",
 ];
+
+const CATEGORY_FILTERS_META = {
+  app: {
+    status: [
+      { value: "all", name: "全部" },
+      { value: "0", name: "已完结" },
+      { value: "1", name: "连载中" },
+      { value: "3", name: "今日更新" },
+    ],
+    word_count: [
+      { value: "all", name: "不限" },
+      { value: "lt100", name: "100万以下" },
+      { value: "100-300", name: "100-300万" },
+      { value: "gt300", name: "300万以上" },
+    ],
+    sort: [
+      { value: "default", name: "综合" },
+      { value: "hot", name: "热门" },
+      { value: "new", name: "最新" },
+      { value: "score", name: "评分" },
+    ],
+  },
+  web: {
+    status: [
+      { value: "all", name: "全部" },
+      { value: "0", name: "已完结" },
+      { value: "1", name: "连载中" },
+    ],
+    word_count: [
+      { value: "all", name: "不限" },
+      { value: "lt30", name: "30万以下" },
+      { value: "30-50", name: "30-50万" },
+      { value: "50-100", name: "50-100万" },
+      { value: "100-200", name: "100-200万" },
+      { value: "gt200", name: "200万以上" },
+    ],
+    sort: [
+      { value: "hot", name: "最热" },
+      { value: "new", name: "最新" },
+      { value: "word", name: "字数" },
+    ],
+  },
+};
+
+const WEB_LIBRARY_FONT_ID = "fKts9tCXDjS49UhH";
+
+function parseChineseCount(text) {
+  if (typeof text === "number") return Number.isFinite(text) ? text : 0;
+  const s = String(text ?? "").trim();
+  if (!s) return 0;
+  const m = s.match(/([\d.]+)\s*([万方亿])?/);
+  if (!m) return 0;
+  const n = Number(m[1]);
+  if (!Number.isFinite(n)) return 0;
+  if (m[2] === "亿") return Math.round(n * 1e8);
+  if (m[2] === "万" || m[2] === "方") return Math.round(n * 1e4);
+  return Math.round(n);
+}
+
+function normalizeCategoryStatus(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s || s === "all" || s === "-1" || s === "2" || s === "9" || s === "全部") {
+    return { canonical: "all", appValue: "2", webValue: "-1" };
+  }
+  if (s === "0" || s === "end" || s === "completed" || s === "已完结" || s === "完结") {
+    return { canonical: "0", appValue: "0", webValue: "0" };
+  }
+  if (s === "1" || s === "ongoing" || s === "serial" || s === "连载" || s === "连载中" || s === "未完结") {
+    return { canonical: "1", appValue: "1", webValue: "1" };
+  }
+  if (s === "3" || s === "today" || s === "今日更新") {
+    return { canonical: "3", appValue: "3", webValue: "1" };
+  }
+  return { canonical: "all", appValue: "2", webValue: "-1" };
+}
+
+function normalizeCategoryWordCount(raw, sourceMode = "app") {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (!s || s === "all" || s === "-1" || s === "9" || s === "不限" || s === "全部") {
+    return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
+  }
+  // Explicit semantic or Chinese ranges
+  if (s === "lt30" || s === "0-30" || s === "30万以下" || (sourceMode === "web" && s === "0")) {
+    return { canonical: "lt30", appValue: "1", webValue: "0", webOnly: true };
+  }
+  if (s === "30-50" || s === "30-50万" || (sourceMode === "web" && s === "1")) {
+    return { canonical: "30-50", appValue: "1", webValue: "1", webOnly: true };
+  }
+  if (s === "50-100" || s === "50-100万" || (sourceMode === "web" && s === "2")) {
+    return { canonical: "50-100", appValue: "1", webValue: "2", webOnly: true };
+  }
+  if (s === "100-200" || s === "100-200万" || (sourceMode === "web" && s === "3")) {
+    return { canonical: "100-200", appValue: "2", webValue: "3", webOnly: true };
+  }
+  if (s === "gt200" || s === "200+" || s === "200万以上" || (sourceMode === "web" && s === "4")) {
+    return { canonical: "gt200", appValue: "3", webValue: "4", webOnly: true };
+  }
+  // App 3-tier ranges
+  if (s === "0") {
+    return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
+  }
+  if (s === "lt100" || s === "0-100" || s === "100万以下" || s === "100万字以下" || s === "1") {
+    return { canonical: "lt100", appValue: "1", webValue: "2", webOnly: false };
+  }
+  if (s === "100-300" || s === "100-300万" || s === "100万-300万" || s === "2") {
+    return { canonical: "100-300", appValue: "2", webValue: "3", webOnly: false };
+  }
+  if (s === "gt300" || s === "300+" || s === "300万以上" || s === "3") {
+    return { canonical: "gt300", appValue: "3", webValue: "4", webOnly: false };
+  }
+  return { canonical: "all", appValue: "0", webValue: "-1", webOnly: false };
+}
+
+function normalizeCategorySort(raw) {
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (s === "hot" || s === "24" || s === "热门" || s === "最热") {
+    return { canonical: "hot", appValue: "24", webValue: "0" };
+  }
+  if (s === "new" || s === "76" || s === "最新") {
+    return { canonical: "new", appValue: "76", webValue: "1" };
+  }
+  if (s === "score" || s === "12" || s === "评分" || s === "高分") {
+    return { canonical: "score", appValue: "12", webValue: "0" };
+  }
+  if (s === "word" || s === "字数" || s === "字数优先") {
+    return { canonical: "word", appValue: "0", webValue: "2" };
+  }
+  return { canonical: "default", appValue: "0", webValue: "0" };
+}
+
+function normalizeAppCategoryBook(raw, fallbackCategory = "", fallbackGender = "") {
+  const bookId = String(raw?.book_id ?? "");
+  if (!bookId || bookId === "0") return null;
+  const thumb = String(raw.thumb_url || "");
+  const hd = raw.thumb_uri ? `https://p6-novel.byteimg.com/origin/${raw.thumb_uri}` : hdCover(thumb);
+  const lastTs = num(raw.last_chapter_first_pass_time || raw.last_publish_time);
+  return {
+    book_id: bookId,
+    title: String(raw.book_name || raw.original_book_name || ""),
+    author: String(raw.author || ""),
+    cover_url: thumb || hd,
+    hd_cover_url: hd || thumb,
+    summary: String(raw.abstract || ""),
+    creation_status: String(raw.creation_status ?? ""),
+    status: mappingCreationStatus(raw.creation_status),
+    gender: String(raw.gender ?? fallbackGender ?? ""),
+    word_count: num(raw.word_number),
+    read_count: num(raw.read_count),
+    score: num(raw.score) > 0 ? String(raw.score) : "",
+    category: String(raw.category || fallbackCategory || ""),
+    sub_info: String(raw.sub_info || ""),
+    chapter_count: num(raw.serial_count),
+    last_chapter_title: String(raw.last_chapter_title || ""),
+    update_time: lastTs > 0 ? formatDateTime(lastTs * 1000) : "",
+  };
+}
+
+function normalizeWebLibraryBook(raw, fallbackCategory = "", fallbackGender = "") {
+  const bookId = String(raw?.book_id ?? "");
+  if (!bookId || bookId === "0") return null;
+  const dec = (val) => decryptFontText(String(val ?? ""), WEB_LIBRARY_FONT_ID);
+  const thumb = String(raw.thumb_url || "");
+  const hd = raw.thumb_uri ? `https://p6-novel.byteimg.com/origin/${raw.thumb_uri}` : hdCover(thumb);
+  const wordText = dec(raw.word_count);
+  const readText = dec(raw.read_count);
+  const lastTs = num(raw.last_chapter_time);
+  return {
+    book_id: bookId,
+    title: dec(raw.book_name),
+    author: dec(raw.author),
+    cover_url: thumb || hd,
+    hd_cover_url: hd || thumb,
+    summary: dec(raw.abstract),
+    creation_status: String(raw.creation_status ?? ""),
+    status: mappingCreationStatus(raw.creation_status),
+    gender: String(raw.gender ?? fallbackGender ?? ""),
+    word_count: parseChineseCount(wordText),
+    read_count: parseChineseCount(readText),
+    score: num(raw.score) > 0 ? String(raw.score) : "",
+    category: String(raw.category || fallbackCategory || ""),
+    sub_info: readText.replace(/方/g, "万"),
+    chapter_count: num(raw.serial_count),
+    last_chapter_title: String(raw.last_chapter_title || ""),
+    update_time: lastTs > 0 ? formatDateTime(lastTs * 1000) : "",
+  };
+}
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -702,6 +890,283 @@ export class FanqieClient {
     return valid.join("\n");
   }
 
+  // ----------------------------- Unified Category List & Books (App + Web) -----------------------------
+
+  async _getCategoryListApp(gender) {
+    const j = await this.appGetJson("/bookapi/new_category/front/v/", { gender: String(gender) });
+    if (j?.code !== 0 || !j?.data) {
+      throw new Error(j?.message || `App 分类列表获取失败 (code=${j?.code ?? "unknown"})`);
+    }
+    const rawItems = [
+      ...(Array.isArray(j.data.hot_category) ? j.data.hot_category : []),
+      ...(Array.isArray(j.data.down_category) ? j.data.down_category : []),
+    ];
+    const seen = new Set();
+    const categories = [];
+    for (const it of rawItems) {
+      const cid = String(it?.id ?? it?.category_id ?? "");
+      const name = String(it?.name ?? "").trim();
+      if (!cid || !name || seen.has(cid)) continue;
+      seen.add(cid);
+      const tag = num(it?.tag);
+      categories.push({
+        category_id: cid,
+        name,
+        gender: Number(gender),
+        label: tag === 1 ? "热门" : "分类",
+        tag,
+        cover_url: String(it?.cover || ""),
+        description: String(it?.description || ""),
+      });
+    }
+    return { categories, rawResp: j };
+  }
+
+  async _getCategoryListWeb(gender) {
+    const url = `https://fanqienovel.com/api/author/book/category_list/v0/?gender=${encodeURIComponent(gender)}`;
+    const res = await this.fetch(url, {
+      headers: {
+        "User-Agent": WEB_USER_AGENT,
+        Referer: "https://fanqienovel.com/library",
+      },
+    });
+    const text = await res.text();
+    const j = JSON.parse(text);
+    const list = Array.isArray(j?.data) ? j.data : [];
+    if (!list.length) {
+      throw new Error(`Web 分类列表获取失败 (gender=${gender})`);
+    }
+    const seen = new Set();
+    const categories = [];
+    for (const it of list) {
+      const cid = String(it?.category_id ?? it?.id ?? "");
+      const name = String(it?.name ?? "").trim();
+      if (!cid || !name || seen.has(cid)) continue;
+      seen.add(cid);
+      categories.push({
+        category_id: cid,
+        name,
+        gender: Number(gender),
+        label: String(it?.label || "分类"),
+        tag: it?.label === "主分类" ? 1 : 0,
+        cover_url: "",
+        description: "",
+      });
+    }
+    return { categories, rawResp: j };
+  }
+
+  async getCategoryList({ gender = "1", source = "app", raw = false } = {}) {
+    const mode = String(source || "app").toLowerCase();
+    const genders = String(gender).toLowerCase() === "all" ? [1, 0] : [Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1];
+
+    const fetchOne = async (g) => {
+      if (mode === "web") {
+        try {
+          const res = await this._getCategoryListWeb(g);
+          return { usedSource: "web", ...res };
+        } catch (err) {
+          const fallback = await this._getCategoryListApp(g);
+          return { usedSource: "app", fallbackFrom: "web", ...fallback };
+        }
+      }
+      try {
+        const res = await this._getCategoryListApp(g);
+        return { usedSource: "app", ...res };
+      } catch (err) {
+        const fallback = await this._getCategoryListWeb(g);
+        return { usedSource: "web", fallbackFrom: "app", ...fallback };
+      }
+    };
+
+    const batch = await Promise.all(genders.map(fetchOne));
+    if (raw) {
+      return batch.length === 1 ? batch[0].rawResp : batch.map((b) => b.rawResp);
+    }
+
+    const categories = batch.flatMap((b) => b.categories);
+    const usedSource = batch[0]?.usedSource || "app";
+    return {
+      source: usedSource,
+      gender: genders.length === 1 ? genders[0] : "all",
+      total: categories.length,
+      categories,
+      filters: CATEGORY_FILTERS_META,
+    };
+  }
+
+  async _getCategoryBooksApp({ categoryId, gender, statusObj, wordObj, sortObj, limit, offset }) {
+    const j = await this.appGetJson("/bookapi/new_category/landing/v/", {
+      category_id: String(categoryId),
+      gender: String(gender),
+      book_status: statusObj.appValue,
+      word_number: wordObj.appValue,
+      sort_by: sortObj.appValue,
+      limit: String(limit),
+      offset: String(offset),
+    });
+    if (j?.code !== 0 || !j?.data) {
+      throw new Error(j?.message || `App 分类书单获取失败 (code=${j?.code ?? "unknown"})`);
+    }
+    const d = j.data;
+    const catName = String(d?.category?.name || d?.category_desc?.name || "");
+    const rawBooks = Array.isArray(d.book_info) ? d.book_info : [];
+    const books = rawBooks
+      .map((b) => normalizeAppCategoryBook(b, catName, gender))
+      .filter(Boolean);
+    const nextOffset = num(d.offset) > offset ? num(d.offset) : offset + books.length;
+    return {
+      usedSource: "app",
+      category_name: catName,
+      books,
+      next_offset: nextOffset,
+      has_more: Boolean(d.has_more) && books.length > 0,
+      rule: d.rule || null,
+      rawResp: j,
+    };
+  }
+
+  async _getCategoryBooksWeb({ categoryId, gender, statusObj, wordObj, sortObj, page, limit }) {
+    const pageIndex = Math.max(0, page - 1);
+    const qs = new URLSearchParams({
+      page_count: String(limit),
+      page_index: String(pageIndex),
+      gender: String(gender),
+      category_id: String(categoryId),
+      creation_status: statusObj.webValue,
+      word_count: wordObj.webValue,
+      book_type: "-1",
+      sort: sortObj.webValue,
+    });
+    const url = `https://fanqienovel.com/api/author/library/book_list/v0/?${qs.toString()}`;
+    const res = await this.fetch(url, {
+      headers: {
+        "User-Agent": WEB_USER_AGENT,
+        Referer: "https://fanqienovel.com/library",
+      },
+    });
+    const text = await res.text();
+    const j = JSON.parse(text);
+    const d = j?.data;
+    if (!d || !Array.isArray(d.book_list)) {
+      throw new Error(j?.message || "Web 书库获取失败");
+    }
+    const books = d.book_list
+      .map((b) => normalizeWebLibraryBook(b, "", gender))
+      .filter(Boolean);
+    const totalCount = num(d.total_count);
+    const nextOffset = pageIndex * limit + books.length;
+    return {
+      usedSource: "web",
+      category_name: "",
+      books,
+      next_offset: nextOffset,
+      has_more: totalCount > 0 ? nextOffset < totalCount : books.length >= limit,
+      total_count: totalCount,
+      rule: null,
+      rawResp: j,
+    };
+  }
+
+  async getCategoryBooks({
+    categoryId,
+    gender = "1",
+    source = "app",
+    status = "all",
+    wordCount = "all",
+    sort = "default",
+    page = 1,
+    limit = 20,
+    offset,
+    raw = false,
+  } = {}) {
+    const cleanGender = Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1;
+    const cleanLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
+    const cleanPage = Math.max(1, parseInt(page, 10) || 1);
+    const cleanOffset =
+      offset !== undefined && offset !== "" && Number.isFinite(Number(offset))
+        ? Math.max(0, parseInt(offset, 10))
+        : (cleanPage - 1) * cleanLimit;
+
+    const reqSource = String(source || "app").toLowerCase();
+    const statusObj = normalizeCategoryStatus(status);
+    const wordObj = normalizeCategoryWordCount(wordCount, reqSource === "web" ? "web" : "app");
+    const sortObj = normalizeCategorySort(sort);
+
+    // `source=auto` routes fine-grained Web 5-tier word_count (lt30/30-50/50-100/100-200/gt200) to Web,
+    // while `source=app` (default) always prefers App and falls back to Web only on error.
+    const preferWeb = reqSource === "web" || (reqSource === "auto" && wordObj.webOnly);
+
+    let result;
+    if (preferWeb) {
+      try {
+        result = await this._getCategoryBooksWeb({
+          categoryId,
+          gender: cleanGender,
+          statusObj,
+          wordObj,
+          sortObj,
+          page: cleanPage,
+          limit: cleanLimit,
+        });
+      } catch (err) {
+        result = await this._getCategoryBooksApp({
+          categoryId,
+          gender: cleanGender,
+          statusObj,
+          wordObj,
+          sortObj,
+          limit: cleanLimit,
+          offset: cleanOffset,
+        });
+      }
+    } else {
+      try {
+        result = await this._getCategoryBooksApp({
+          categoryId,
+          gender: cleanGender,
+          statusObj,
+          wordObj,
+          sortObj,
+          limit: cleanLimit,
+          offset: cleanOffset,
+        });
+      } catch (err) {
+        result = await this._getCategoryBooksWeb({
+          categoryId,
+          gender: cleanGender,
+          statusObj,
+          wordObj,
+          sortObj,
+          page: cleanPage,
+          limit: cleanLimit,
+        });
+      }
+    }
+
+    if (raw) return result.rawResp;
+
+    return {
+      source: result.usedSource,
+      category_id: String(categoryId),
+      category_name: result.category_name,
+      gender: cleanGender,
+      page: cleanPage,
+      limit: cleanLimit,
+      offset: cleanOffset,
+      next_offset: result.next_offset,
+      has_more: result.has_more,
+      applied_filters: {
+        status: statusObj.canonical,
+        word_count: wordObj.canonical,
+        sort: sortObj.canonical,
+      },
+      books: result.books,
+      filters: CATEGORY_FILTERS_META[result.usedSource] || CATEGORY_FILTERS_META.app,
+      ...(result.rule ? { upstream_rule: result.rule } : {}),
+    };
+  }
+
   // ----------------------------- Generic Signed Reading Proxy -----------------------------
 
   async proxyReadingGet(subPath, searchParams) {
@@ -711,6 +1176,7 @@ export class FanqieClient {
     }
     const query = {};
     for (const [k, v] of searchParams.entries()) {
+      if (k === "api_key") continue;
       query[k] = v;
     }
     return this.appGetJson(cleanPath, query);

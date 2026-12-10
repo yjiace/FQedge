@@ -276,6 +276,82 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
         data: { tts_tones: [{ id: 1, title: "温柔女声", tone_gender: 2 }] },
       }));
     }
+    if (u.pathname.includes("/bookapi/new_category/front/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          hot_category: [{ id: 7, name: "玄幻", tag: 1, cover: "https://p3-novel.byteimg.com/cat7.png" }],
+          down_category: [
+            { id: 7, name: "玄幻", tag: 1 },
+            { id: 1, name: "都市", tag: 0 },
+          ],
+        },
+      }));
+    }
+    if (u.pathname.includes("/api/author/book/category_list/v0")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: [
+          { category_id: 7, name: "玄幻", label: "主分类" },
+          { category_id: 257, name: "玄幻脑洞", label: "主题" },
+        ],
+      }));
+    }
+    if (u.pathname.includes("/bookapi/new_category/landing/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          category: { id: 7, name: "玄幻" },
+          offset: 10,
+          has_more: true,
+          book_info: [{
+            book_id: "7143038691944959011",
+            book_name: "十日终焉",
+            author: "杀虫队队员",
+            thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
+            abstract: "简介",
+            creation_status: "0",
+            gender: "1",
+            word_number: "2000000",
+            score: "9.8",
+            category: "玄幻",
+            last_chapter_title: "第500章",
+            last_chapter_first_pass_time: 1700000000,
+          }],
+          rule: {
+            echo_book_status: u.searchParams.get("book_status"),
+            echo_word_number: u.searchParams.get("word_number"),
+            echo_sort_by: u.searchParams.get("sort_by"),
+          },
+        },
+      }));
+    }
+    if (u.pathname.includes("/api/author/library/book_list/v0")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          total_count: 100,
+          book_list: [{
+            book_id: "7143038691944959011",
+            book_name: "\uE3E8测试", // '体' in fKts9tCXDjS49UhH
+            author: "作者A",
+            abstract: "简介Web",
+            creation_status: Number(u.searchParams.get("creation_status") === "0" ? 0 : 1),
+            word_count: "45.5万字",
+            read_count: "12.3万人在读",
+            thumb_url: "https://p3-novel.byteimg.com/cover.jpg",
+            last_chapter_time: "1700000000",
+          }],
+        },
+      }));
+    }
+    if (u.pathname.includes("/reading/bookapi/echo_proxy")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        has_api_key: u.searchParams.has("api_key"),
+        foo: u.searchParams.get("foo"),
+      }));
+    }
     return new Response("Not Found", { status: 404 });
   };
 
@@ -351,6 +427,60 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   const tonesJson = await tonesRes.json();
   assert.equal(tonesJson.data[0].name, "温柔女声");
 
+  // 7b. Unified Category List & Books (App + Web + Auto + Proxy api_key stripping)
+  const catAppRes = await handleRequest(
+    new Request("https://fq.example.com/api/category/list?gender=1&source=app&api_key=secret-123"),
+    env,
+    opts
+  );
+  const catAppJson = await catAppRes.json();
+  assert.equal(catAppJson.code, 0);
+  assert.equal(catAppJson.data.source, "app");
+  assert.equal(catAppJson.data.categories.length, 2); // deduplicated
+
+  const catWebRes = await handleRequest(
+    new Request("https://fq.example.com/api/category/list?gender=1&source=web&api_key=secret-123"),
+    env,
+    opts
+  );
+  const catWebJson = await catWebRes.json();
+  assert.equal(catWebJson.data.source, "web");
+  assert.equal(catWebJson.data.categories[0].label, "主分类");
+
+  const booksAppRes = await handleRequest(
+    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=app&status=3&word_count=100-300&sort=score&api_key=secret-123"),
+    env,
+    opts
+  );
+  const booksAppJson = await booksAppRes.json();
+  assert.equal(booksAppJson.code, 0);
+  assert.equal(booksAppJson.data.source, "app");
+  assert.equal(booksAppJson.data.upstream_rule.echo_book_status, "3");
+  assert.equal(booksAppJson.data.upstream_rule.echo_word_number, "2");
+  assert.equal(booksAppJson.data.upstream_rule.echo_sort_by, "12");
+  assert.equal(booksAppJson.data.books[0].title, "十日终焉");
+
+  const booksWebRes = await handleRequest(
+    new Request("https://fq.example.com/api/category/books?category_id=7&gender=1&source=auto&status=0&word_count=30-50&sort=word&api_key=secret-123"),
+    env,
+    opts
+  );
+  const booksWebJson = await booksWebRes.json();
+  assert.equal(booksWebJson.code, 0);
+  assert.equal(booksWebJson.data.source, "web");
+  assert.equal(booksWebJson.data.books[0].title, "体测试"); // decrypted via fKts9tCXDjS49UhH
+  assert.equal(booksWebJson.data.books[0].word_count, 455000);
+  assert.equal(booksWebJson.data.books[0].status, "完结");
+
+  const proxyRes = await handleRequest(
+    new Request("https://fq.example.com/reading/bookapi/echo_proxy/?foo=bar&api_key=secret-123"),
+    env,
+    opts
+  );
+  const proxyJson = await proxyRes.json();
+  assert.equal(proxyJson.foo, "bar");
+  assert.equal(proxyJson.has_api_key, false);
+
   // 8. SSRF protection on comic image proxy
   const ssrfRes = await handleRequest(
     new Request("https://fq.example.com/api/comic/image?url=http://169.254.169.254/latest/meta-data/&api_key=secret-123"),
@@ -398,6 +528,9 @@ test("router & edge-functions: full mocked end-to-end API flow + KV + API key au
   assert.ok(Array.isArray(legadoArr) && legadoArr.length === 1);
   assert.equal(legadoArr[0].bookSourceUrl, "https://demo.example.org");
   assert.ok(legadoArr[0].searchUrl.startsWith("https://demo.example.org/api/search"));
+  assert.ok(legadoArr[0].exploreUrl.includes("https://demo.example.org"));
+  assert.ok(!legadoArr[0].exploreUrl.includes("novel.snssdk.com"));
+  assert.ok(!legadoArr[0].exploreUrl.includes("fanqienovel.com"));
   assert.equal(JSON.parse(legadoArr[0].header)["X-API-Key"], "custom-k");
 
   const usRes = await handleRequest(

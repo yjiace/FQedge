@@ -827,7 +827,7 @@
         <div class="card-head" style="margin-bottom: 12px;">
           <div>
             <div style="font-size: 14px; font-weight: 600;">默认测试参数（留空项将在执行过程中自动从上游结果联动提取）</div>
-            <div class="sub">按依赖顺序自动检测全部 17 个只读/功能接口，并将所有接口状态、耗时与响应结果完整罗列</div>
+            <div class="sub">按依赖顺序自动检测全部 19 个只读/功能接口，并将所有接口状态、耗时与响应结果完整罗列</div>
           </div>
           <div class="btn-group">
             <button class="btn btn-primary" id="btnRunAll">▶ 一键测试全部接口</button>
@@ -1231,6 +1231,36 @@
           return {
             ok: j?.code === 0 && list.length > 0,
             summary: `返回 ${list.length} 个推荐分组`,
+          };
+        },
+      },
+      {
+        id: "category_list",
+        method: "GET",
+        path: "/api/category/list",
+        name: "分类列表(App)",
+        build: () => ({ url: "/api/category/list?gender=1&source=app" }),
+        check: (j) => {
+          const cats = Array.isArray(j?.data?.categories) ? j.data.categories : [];
+          return {
+            ok: j?.code === 0 && cats.length > 0,
+            summary: cats.length ? `source=${j.data.source} · 共 ${cats.length} 个分类（首项：${cats[0].name}）` : "未返回分类",
+          };
+        },
+      },
+      {
+        id: "category_books",
+        method: "GET",
+        path: "/api/category/books",
+        name: "分类书单(App)",
+        build: () => ({ url: "/api/category/books?category_id=7&gender=1&source=app&status=0&word_count=100-300&sort=score&limit=10" }),
+        check: (j) => {
+          const books = Array.isArray(j?.data?.books) ? j.data.books : [];
+          return {
+            ok: j?.code === 0 && books.length > 0,
+            summary: books.length
+              ? `source=${j.data.source} · 返回 ${books.length} 本（首本《${books[0].title}》${books[0].score ? books[0].score + "分" : ""}）`
+              : "未返回书籍",
           };
         },
       },
@@ -1765,6 +1795,20 @@
       ]},
       { id: "legadoSource", method: "GET", path: "/api/legado.json", desc: "Legado 书源", params: [] },
       { id: "userscript", method: "GET", path: "/api/fqweb-edge-helper.user.js", desc: "油猴脚本", params: [] },
+      { id: "catList", method: "GET", path: "/api/category/list", desc: "分类列表", params: [
+        { name: "gender", label: "频道 (1男/0女/2出版/all)", value: "1" },
+        { name: "source", label: "来源 (app/web)", value: "app" },
+      ]},
+      { id: "catBooks", method: "GET", path: "/api/category/books", desc: "分类书单", params: [
+        { name: "category_id", label: "分类 ID (如 7=玄幻)", value: "7" },
+        { name: "gender", label: "频道 (1男/0女/2出版)", value: "1" },
+        { name: "source", label: "来源 (app/web/auto)", value: "app" },
+        { name: "status", label: "状态 (all/0完结/1连载/3今日更新)", value: "all" },
+        { name: "word_count", label: "字数 (App:lt100/100-300/gt300; Web:lt30..gt200)", value: "all" },
+        { name: "sort", label: "排序 (default/hot/new/score/word)", value: "default" },
+        { name: "page", label: "页码", value: "1" },
+        { name: "limit", label: "每页条数 (<=100)", value: "20" },
+      ]},
     ];
 
     let activeSingle = SINGLE_ENDPOINTS[0];
@@ -2226,9 +2270,9 @@
           document.execCommand("copy");
           ta.remove();
         }
-        toast(okMsg);
+        showToast(okMsg);
       } catch {
-        toast("复制失败，请手动选中复制");
+        showToast("复制失败，请手动选中复制");
       }
     }
 
