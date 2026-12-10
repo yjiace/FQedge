@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         番茄小说助手 (EdgeOne 版)
 // @namespace    https://fq.smallyoung.cn
-// @version      1.0.1
+// @version      1.0.2
 // @author       FQWeb EdgeOne
 // @description  基于 FQWeb EdgeOne 服务（fq.smallyoung.cn）的轻量番茄小说助手：去广告与推广、自动解锁小说与漫画章节、网页字体解密、详情页一键下载 TXT/EPUB、阅读页听书与段落同步高亮。
 // @license      GPLv3
@@ -22,7 +22,7 @@
 (function () {
   "use strict";
 
-  const SCRIPT_VERSION = "1.0.1";
+  const SCRIPT_VERSION = "1.0.2";
   const STORAGE_KEY = "fqe_settings_v1";
   const DEFAULT_SETTINGS = {
     apiBase: "https://fq.smallyoung.cn",
@@ -1306,22 +1306,236 @@
     return { initUrl, segments, totalDuration: cursor };
   }
 
-  function detectAudioMp4Mime(initBytes) {
-    if (typeof MediaSource === "undefined") return "";
+  function concatU8(...arrs) {
+    const out = new Uint8Array(arrs.reduce((s, a) => s + a.length, 0));
+    let o = 0;
+    for (const a of arrs) {
+      out.set(a, o);
+      o += a.length;
+    }
+    return out;
+  }
+
+  function ebmlHex(hexStr) {
+    return new Uint8Array(hexStr.match(/../g).map((h) => parseInt(h, 16)));
+  }
+
+  function ebmlUint(n) {
+    let v = BigInt(Math.max(0, Math.round(n)));
+    const a = [];
+    do {
+      a.unshift(Number(v & 0xffn));
+      v >>= 8n;
+    } while (v > 0n);
+    return new Uint8Array(a);
+  }
+
+  function ebmlEl(idHex, payload) {
+    const len = payload.length;
+    let w = 1;
+    while (w <= 4 && len >= 2 ** (7 * w) - 1) w++;
+    const vint = new Uint8Array(w);
+    let v = len;
+    for (let i = w - 1; i >= 0; i--) {
+      vint[i] = v & 0xff;
+      v = Math.floor(v / 256);
+    }
+    vint[0] |= 1 << (8 - w);
+    return concatU8(ebmlHex(idHex), vint, payload);
+  }
+
+  function parseFmp4OpusMeta(initBytes) {
+    const dv = new DataView(initBytes.buffer, initBytes.byteOffset, initBytes.byteLength);
+    let timescale = 48000;
+    let channels = 1;
+    let preSkip = 312;
+    const scan = (s, e) => {
+      let o = s;
+      while (o + 8 <= e) {
+        const sz = dv.getUint32(o, false);
+        if (sz < 8 || o + sz > e) break;
+        const tp = String.fromCharCode(initBytes[o + 4], initBytes[o + 5], initBytes[o + 6], initBytes[o + 7]);
+        if (tp === "mdhd") {
+          const ver = initBytes[o + 8];
+          timescale = dv.getUint32(o + (ver === 1 ? 28 : 20), false) || 48000;
+        } else if (tp === "dOps" && sz >= 18) {
+          channels = initBytes[o + 9] || 1;
+          preSkip = dv.getUint16(o + 10, false);
+        } else if (tp === "moov" || tp === "trak" || tp === "mdia" || tp === "minf" || tp === "stbl") {
+          scan(o + 8, o + sz);
+        } else if (tp === "stsd") {
+          scan(o + 16, o + sz);
+        } else if (tp === "Opus" || tp === "enca") {
+          scan(o + 36, o + sz);
+        }
+        o += sz;
+      }
+    };
+    scan(0, initBytes.length);
+    return { timescale, channels, preSkip };
+  }
+
+  function buildWebmOpusInit(meta, totalDurationSec) {
+    const te = new TextEncoder();
+    const ebml = ebmlEl(
+      "1A45DFA3",
+      concatU8(
+        ebmlEl("4286", ebmlHex("01")),
+        ebmlEl("42F7", ebmlHex("01")),
+        ebmlEl("42F2", ebmlHex("04")),
+        ebmlEl("42F3", ebmlHex("08")),
+        ebmlEl("4282", te.encode("webm")),
+        ebmlEl("4287", ebmlHex("04")),
+        ebmlEl("4285", ebmlHex("02"))
+      )
+    );
+    const durBytes = new Uint8Array(8);
+    new DataView(durBytes.buffer).setFloat64(0, Math.max(0.1, totalDurationSec || 0), false);
+    const info = ebmlEl(
+      "1549A966",
+      concatU8(
+        ebmlEl("2AD7B1", ebmlUint(1_000_000)),
+        ebmlEl("4489", durBytes),
+        ebmlEl("4D80", te.encode("fqedge")),
+        ebmlEl("5741", te.encode("fqedge"))
+      )
+    );
+    const opusHead = new Uint8Array(19);
+    opusHead.set(te.encode("OpusHead"), 0);
+    opusHead[8] = 1;
+    opusHead[9] = meta.channels;
+    const odv = new DataView(opusHead.buffer);
+    odv.setUint16(10, meta.preSkip, true);
+    odv.setUint32(12, 48000, true);
+    const sr = new Uint8Array(4);
+    new DataView(sr.buffer).setFloat32(0, 48000, false);
+    const codecDelayNs = Math.round((meta.preSkip * 1e9) / 48000);
+    const track = ebmlEl(
+      "AE",
+      concatU8(
+        ebmlEl("D7", ebmlHex("01")),
+        ebmlEl("73C5", ebmlUint(1)),
+        ebmlEl("83", ebmlHex("02")),
+        ebmlEl("86", te.encode("A_OPUS")),
+        ebmlEl("63A2", opusHead),
+        ebmlEl("56AA", ebmlUint(codecDelayNs)),
+        ebmlEl("56BB", ebmlUint(80_000_000)),
+        ebmlEl("E1", concatU8(ebmlEl("B5", sr), ebmlEl("9F", ebmlUint(meta.channels))))
+      )
+    );
+    return concatU8(ebml, ebmlHex("1853806701FFFFFFFFFFFFFF"), info, ebmlEl("1654AE6B", track));
+  }
+
+  function fmp4SegToWebmClusters(segBytes, meta) {
+    const dv = new DataView(segBytes.buffer, segBytes.byteOffset, segBytes.byteLength);
+    let baseTick = 0;
+    const sampleDurs = [];
+    const sampleSizes = [];
+    let mdatPayloadOff = -1;
+
+    const parseMoof = (s, e) => {
+      let o = s;
+      while (o + 8 <= e) {
+        const sz = dv.getUint32(o, false);
+        if (sz < 8 || o + sz > e) break;
+        const tp = String.fromCharCode(segBytes[o + 4], segBytes[o + 5], segBytes[o + 6], segBytes[o + 7]);
+        if (tp === "moof" || tp === "traf") {
+          parseMoof(o + 8, o + sz);
+        } else if (tp === "tfdt") {
+          baseTick =
+            segBytes[o + 8] === 1
+              ? Number(dv.getBigUint64(o + 12, false))
+              : dv.getUint32(o + 12, false);
+        } else if (tp === "trun") {
+          const flags = dv.getUint32(o + 8, false) & 0xffffff;
+          const cnt = dv.getUint32(o + 12, false);
+          let p = o + 16;
+          if (flags & 0x001) p += 4;
+          if (flags & 0x004) p += 4;
+          for (let i = 0; i < cnt; i++) {
+            const d = flags & 0x100 ? dv.getUint32(p, false) : 960;
+            if (flags & 0x100) p += 4;
+            const z = flags & 0x200 ? dv.getUint32(p, false) : 0;
+            if (flags & 0x200) p += 4;
+            if (flags & 0x400) p += 4;
+            if (flags & 0x800) p += 4;
+            sampleDurs.push(d);
+            sampleSizes.push(z);
+          }
+        }
+        o += sz;
+      }
+    };
+
+    let off = 0;
+    while (off + 8 <= segBytes.length) {
+      const sz = dv.getUint32(off, false);
+      if (sz < 8 || off + sz > segBytes.length) break;
+      const tp = String.fromCharCode(segBytes[off + 4], segBytes[off + 5], segBytes[off + 6], segBytes[off + 7]);
+      if (tp === "moof") parseMoof(off, off + sz);
+      else if (tp === "mdat") {
+        mdatPayloadOff = off + 8;
+        break;
+      }
+      off += sz;
+    }
+
+    const clusters = [];
+    let curTick = baseTick;
+    let mOff = mdatPayloadOff;
+    let clusterBaseMs = -1;
+    let blocks = [];
+    const flushCluster = () => {
+      if (!blocks.length) return;
+      clusters.push(ebmlEl("1F43B675", concatU8(ebmlEl("E7", ebmlUint(clusterBaseMs)), ...blocks)));
+      blocks = [];
+      clusterBaseMs = -1;
+    };
+
+    for (let i = 0; i < sampleSizes.length && mOff >= 0 && mOff + sampleSizes[i] <= segBytes.length; i++) {
+      const pkt = segBytes.subarray(mOff, mOff + sampleSizes[i]);
+      mOff += sampleSizes[i];
+      const tsMs = Math.round((Math.max(0, curTick - meta.preSkip) * 1000) / meta.timescale);
+      curTick += sampleDurs[i];
+      if (clusterBaseMs < 0 || tsMs - clusterBaseMs > 25000) {
+        flushCluster();
+        clusterBaseMs = tsMs;
+      }
+      const rel = Math.max(-32768, Math.min(32767, tsMs - clusterBaseMs));
+      const hdr = new Uint8Array([0x81, (rel >> 8) & 0xff, rel & 0xff, 0x80]);
+      blocks.push(ebmlEl("A3", concatU8(hdr, pkt)));
+    }
+    flushCluster();
+    return concatU8(...clusters);
+  }
+
+  function detectAudioMseSpec(initBytes, totalDurationSec) {
+    if (typeof MediaSource === "undefined") return null;
     let ascii = "";
     for (let i = 0; i < initBytes.length; i++) {
       const c = initBytes[i];
       ascii += c >= 32 && c < 127 ? String.fromCharCode(c) : " ";
     }
+    // Chromium MP4 MSE rejects Opus inside fMP4 SourceBuffer, so repackage Opus samples to WebM EBML
+    if (ascii.includes("Opus") && MediaSource.isTypeSupported('audio/webm; codecs="opus"')) {
+      const opusMeta = parseFmp4OpusMeta(initBytes);
+      return {
+        mime: 'audio/webm; codecs="opus"',
+        initSegment: buildWebmOpusInit(opusMeta, totalDurationSec),
+        transformSeg: (segBytes) => fmp4SegToWebmClusters(segBytes, opusMeta),
+      };
+    }
     const candidates = [];
-    if (ascii.includes("Opus")) candidates.push('audio/mp4; codecs="opus"');
     if (ascii.includes("fLaC")) candidates.push('audio/mp4; codecs="flac"');
     if (ascii.includes("ec-3")) candidates.push('audio/mp4; codecs="ec-3"');
     if (ascii.includes("ac-3")) candidates.push('audio/mp4; codecs="ac-3"');
     candidates.push('audio/mp4; codecs="mp4a.40.2"');
     candidates.push('audio/mp4; codecs="mp4a.40.5"');
+    if (ascii.includes("Opus")) candidates.push('audio/mp4; codecs="opus"');
     candidates.push("audio/mp4");
-    return candidates.find((c) => MediaSource.isTypeSupported(c)) || "";
+    const mime = candidates.find((c) => MediaSource.isTypeSupported(c)) || "";
+    if (!mime) return null;
+    return { mime, initSegment: initBytes, transformSeg: (segBytes) => segBytes };
   }
 
   async function playAudioHlsMse(audioEl, hlsUrl, session, onReady) {
@@ -1333,11 +1547,11 @@
       throw new Error("HLS 播放列表为空");
     }
 
-    const initBytes = await requestEdge(playlist.initUrl, { responseType: "arraybuffer", timeout: 20000 });
+    const rawInitBytes = await requestEdge(playlist.initUrl, { responseType: "arraybuffer", timeout: 20000 });
     if (session.aborted) return;
 
-    const mime = detectAudioMp4Mime(initBytes);
-    if (!mime) {
+    const mseSpec = detectAudioMseSpec(rawInitBytes, playlist.totalDuration);
+    if (!mseSpec) {
       throw new Error("浏览器 MSE 不支持当前音频编码");
     }
 
@@ -1448,7 +1662,7 @@
           const segBytes = await requestEdge(seg.url, { responseType: "arraybuffer", timeout: 25000 });
           if (session.aborted || ms.readyState !== "open") break;
 
-          const appended = await appendBytes(segBytes);
+          const appended = await appendBytes(mseSpec.transformSeg(segBytes));
           if (!appended || session.aborted) break;
           loaded.add(nextIdx);
 
@@ -1488,8 +1702,8 @@
     if (Number.isFinite(playlist.totalDuration) && playlist.totalDuration > 0) {
       try { ms.duration = playlist.totalDuration; } catch {}
     }
-    sourceBuffer = ms.addSourceBuffer(mime);
-    await appendBytes(initBytes);
+    sourceBuffer = ms.addSourceBuffer(mseSpec.mime);
+    await appendBytes(mseSpec.initSegment);
     if (session.aborted) return;
 
     await pump();
@@ -1662,8 +1876,10 @@
         statusEl.textContent = "该音色为加密流且服务未启用 HLS 分片，请升级 EdgeOne 后端";
         return;
       }
+      statusEl.textContent = "正在通过流代理加载音频...";
+      audioEl.addEventListener("canplay", applyReadyUi, { once: true });
       audioEl.src = fallbackUrl;
-      applyReadyUi();
+      audioEl.play().catch(() => {});
     } catch (err) {
       if (session.aborted) return;
       statusEl.textContent = `听书加载失败：${err.message || err}`;

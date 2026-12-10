@@ -538,7 +538,7 @@ function parseHlsTrack(trakBox, buf) {
 
   const tkhdCopy = Uint8Array.from(buf.subarray(tkhd.offset, tkhd.end));
   if (tkhdCopy[8] === 1) tkhdCopy.fill(0, 36, 44);
-  else tkhdCopy.fill(0, 24, 28);
+  else tkhdCopy.fill(0, 28, 32);
   const trackId = cencU32be(buf, tkhd.offset + (buf[tkhd.offset + 8] === 1 ? 28 : 20));
 
   const mdhdCopy = Uint8Array.from(buf.subarray(mdhd.offset, mdhd.end));
