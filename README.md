@@ -41,10 +41,13 @@ edge-function/
 ├── src/                               # 核心业务模块（纯 ESM，零外部依赖）
 │   ├── crypto.js                      # MD5 / SM3 / Gzip / AES-CBC / AES-GCM / SpadeA / 图片 MIME 探测
 │   ├── sign.js                        # Protobuf 编码 / Simon-72(x-argus) / Speck-34(x-ladon) 请求签名
+│   ├── cenc.js                        # 纯 JS / WebCrypto CENC AES-128-CTR MP4 原地解密与 HTTP Range 支持
+│   ├── hongguo.js                     # 纯 JS 红果短剧匿名协议客户端与视频流签名解析
 │   ├── font.js                        # 番茄网页版自定义字体私有区码表解密（3 套码表）
 │   ├── text.js                        # UTC+8 时间格式化 / HTML 转纯文本 / 高清封面转换 / CSS 作用域化
 │   ├── device.js                      # 设备注册、会员激活、密钥注册、KV/内存缓存与并发去重
-│   ├── client.js                      # 番茄上游 API 封装、降级回退与 SSRF 白名单校验
+│   ├── client.js                      # 番茄上游 API 封装（小说/漫画/听书/短剧）、降级回退与 SSRF 白名单校验
+│   ├── clients.js                     # 构建时生成的客户端配置模块（Legado / legado-E / 油猴脚本）
 │   └── router.js                      # 统一 HTTP 路由、CORS、可选 API Key 鉴权、响应封装
 ├── edge-functions/                    # EdgeOne Pages Functions 文件系统路由入口
 │   ├── api/[[default]].js             # 通配路由：匹配 /api 及 /api/*
@@ -55,13 +58,15 @@ edge-function/
 │   ├── content.js                     # 兼容入口：/content
 │   └── health.js                      # 兼容入口：/health
 ├── public/
-│   └── index.html                     # 控制台首页（当前设备与硬件指纹展示、一键全接口批量测试、手动重置设备、单接口调试）
+│   └── index.html                     # 控制台首页（设备指纹、一键批量测试、Legado / legado-E / 油猴脚本二维码与接入）
 ├── clients/
 │   ├── fqweb-edge-helper.user.js      # 基于本 EdgeOne 服务的轻量油猴脚本（默认指向 https://fq.smallyoung.cn）
-│   └── legado-source.json             # 适配本 EdgeOne 服务的 Legado（阅读）书源（默认指向 https://fq.smallyoung.cn）
+│   ├── legado-source.json             # 适配本 EdgeOne 服务的标准 Legado（阅读）书源
+│   └── legado-e-source.json           # 适配 Luoyacheng/legado-E（阅读 Sigma）的小说/漫画/听书/短剧全套书源
 ├── dist/
 │   └── edgeone-edge-function.js       # 单文件边缘函数产物（供 EdgeOne 控制台直接粘贴）
 ├── scripts/
+│   ├── sync-clients.mjs               # 客户端脚本/书源内嵌生成脚本
 │   ├── build-standalone.mjs           # 零依赖打包脚本：合并 src/*.js 生成 dist/edgeone-edge-function.js
 │   └── dev-server.mjs                 # 本地 Node 调试服务器（模拟 EdgeOne Pages 静态+函数路由）
 ├── tests/

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Generates src/clients.js from clients/legado-source.json and clients/fqweb-edge-helper.user.js
-// so EdgeOne Pages Functions, EdgeOne standalone bundle, and local dev server all serve
-// up-to-date client payloads without needing filesystem access at runtime.
+// Generates src/clients.js from clients/legado-source.json, clients/legado-e-source.json,
+// and clients/fqweb-edge-helper.user.js so EdgeOne Pages Functions, EdgeOne standalone bundle,
+// and local dev server all serve up-to-date client payloads without needing filesystem access at runtime.
 
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -13,13 +13,16 @@ const rootDir = path.resolve(__dirname, "..");
 export async function syncClients() {
   const legadoRaw = await readFile(path.join(rootDir, "clients", "legado-source.json"), "utf8");
   const legadoJson = JSON.parse(legadoRaw);
+  const legadoERaw = await readFile(path.join(rootDir, "clients", "legado-e-source.json"), "utf8");
+  const legadoEJson = JSON.parse(legadoERaw);
   const userscriptRaw = await readFile(path.join(rootDir, "clients", "fqweb-edge-helper.user.js"), "utf8");
 
-  const code = `// Auto-generated from clients/legado-source.json and clients/fqweb-edge-helper.user.js
+  const code = `// Auto-generated from clients/legado-source.json, clients/legado-e-source.json and clients/fqweb-edge-helper.user.js
 // Run \`node scripts/sync-clients.mjs\` (or \`npm run build\`) after editing files in clients/.
 
 const DEFAULT_ORIGIN = "https://fq.smallyoung.cn";
 const LEGADO_TEMPLATE_JSON = ${JSON.stringify(JSON.stringify(legadoJson))};
+const LEGADO_E_TEMPLATE_JSON = ${JSON.stringify(JSON.stringify(legadoEJson))};
 const USERSCRIPT_TEMPLATE = ${JSON.stringify(userscriptRaw)};
 
 function normalizeOrigin(origin) {
@@ -44,9 +47,9 @@ function replaceOriginDeep(value, targetOrigin) {
   return value;
 }
 
-export function buildLegadoSource(origin = DEFAULT_ORIGIN, apiKey = "") {
+function buildSourceFromTemplate(templateJson, origin = DEFAULT_ORIGIN, apiKey = "") {
   const cleanOrigin = normalizeOrigin(origin);
-  const sources = replaceOriginDeep(JSON.parse(LEGADO_TEMPLATE_JSON), cleanOrigin);
+  const sources = replaceOriginDeep(JSON.parse(templateJson), cleanOrigin);
   const key = String(apiKey || "").trim();
   if (key && Array.isArray(sources)) {
     for (const src of sources) {
@@ -68,6 +71,14 @@ export function buildLegadoSource(origin = DEFAULT_ORIGIN, apiKey = "") {
     }
   }
   return sources;
+}
+
+export function buildLegadoSource(origin = DEFAULT_ORIGIN, apiKey = "") {
+  return buildSourceFromTemplate(LEGADO_TEMPLATE_JSON, origin, apiKey);
+}
+
+export function buildLegadoESource(origin = DEFAULT_ORIGIN, apiKey = "") {
+  return buildSourceFromTemplate(LEGADO_E_TEMPLATE_JSON, origin, apiKey);
 }
 
 export function buildUserscript(origin = DEFAULT_ORIGIN, apiKey = "") {

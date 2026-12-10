@@ -1,6 +1,7 @@
 // Fanqie Novel upstream API client ported from 番茄小说助手.js
 // Runs purely on Web Fetch + Web Crypto APIs (EdgeOne compatible).
 
+import { decryptCencMp4InPlace } from "./cenc.js";
 import {
   decryptChapter,
   decryptComicImage,
@@ -15,6 +16,7 @@ import {
   getSharedDeviceManager,
 } from "./device.js";
 import { decryptFontText } from "./font.js";
+import { HongguoClient } from "./hongguo.js";
 import { signRequest } from "./sign.js";
 import {
   extractBookMeta,
@@ -28,7 +30,7 @@ import {
 
 const BOOK_TAB_TYPE = 1;
 const RESULT_SHOW_TYPE = 110;
-const RENDERABLE_TABS = new Set([1, 2, 3, 5, 8]);
+const RENDERABLE_TABS = new Set([1, 2, 3, 5, 8, 11, 19]);
 const CSS_CDN_PREFIX = "https://p3-novel.byteimg.com/origin/";
 const WEB_USER_AGENT =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
@@ -70,6 +72,13 @@ const CATEGORY_FILTERS_META = {
       { value: "hot", name: "热门" },
       { value: "new", name: "最新" },
       { value: "score", name: "评分" },
+    ],
+    types: [
+      { value: "novel", name: "小说", genre_type: "0" },
+      { value: "audio", name: "听书", genre_type: "1" },
+      { value: "comic", name: "漫画", genre_type: "110" },
+      { value: "drama", name: "短剧", genre_type: "130" },
+      { value: "publish", name: "出版", genre_type: "160" },
     ],
   },
   web: {
@@ -261,7 +270,106 @@ function normalizeCategorySort(raw) {
   return { canonical: "default", appValue: "0", webValue: "0" };
 }
 
-function normalizeAppCategoryBook(raw, fallbackCategory = "", fallbackGender = "") {
+function resolveMediaType(raw, fallbackType = "") {
+  if (!raw || typeof raw !== "object") return fallbackType || "novel";
+  const genre = String(raw.genre ?? "");
+  const bt = String(raw.book_type ?? "");
+  if (
+    raw.series_id ||
+    raw.episode_cnt ||
+    genre === "205" ||
+    bt === "3" ||
+    Number(raw.drama_chapter_number) > 0 ||
+    String(raw.app_record_number || "").includes("短剧")
+  ) {
+    return "drama";
+  }
+  if (genre === "4" || bt === "1") return "audio";
+  if (genre === "1" || bt === "2" || bt === "8") return "comic";
+  if (genre === "6") return "publish";
+  return fallbackType || "novel";
+}
+
+function resolveSearchTabType(rawTab, rawType) {
+  const t = String(rawType || "").trim().toLowerCase();
+  const typeMap = {
+    all: 1,
+    comprehensive: 1,
+    audio: 2,
+    listen: 2,
+    book: 3,
+    novel: 3,
+    fulltext: 5,
+    comic: 8,
+    manga: 8,
+    drama: 11,
+    video: 11,
+    short_drama: 11,
+    manju: 19,
+  };
+  if (t && typeMap[t]) return typeMap[t];
+  const n = parseInt(String(rawTab || "1"), 10);
+  return Number.isFinite(n) && n > 0 ? n : 1;
+}
+
+function resolveCategoryGenreType(rawType = "", rawGenreType = "", cleanGender = 1) {
+  const t = String(rawType || "").trim().toLowerCase();
+  const gt = String(rawGenreType || "").trim();
+  if (t === "drama" || t === "video" || t === "short_drama" || gt === "130") {
+    return { type: "drama", genreType: "130", gender: cleanGender };
+  }
+  if (t === "audio" || t === "listen" || gt === "1") {
+    return { type: "audio", genreType: "1", gender: 2 };
+  }
+  if (t === "comic" || t === "manga" || gt === "110") {
+    return { type: "comic", genreType: "110", gender: cleanGender };
+  }
+  if (t === "publish" || gt === "160") {
+    return { type: "publish", genreType: "160", gender: 2 };
+  }
+  if (gt && /^\d+$/.test(gt)) {
+    return { type: t || "custom", genreType: gt, gender: cleanGender };
+  }
+  return { type: "novel", genreType: "0", gender: cleanGender };
+}
+
+function normalizeVideoItem(raw, fallbackCategory = "", cell = null) {
+  const seriesId = String(raw?.series_id || cell?.book_id || raw?.vid || "");
+  if (!seriesId || seriesId === "0") return null;
+  const subParts = String(raw?.sub_title || "").split("·");
+  const cat =
+    String(raw?.sub_title_list?.[0]?.content || "") ||
+    (subParts[0] && !/集|热度|万/.test(subParts[0]) ? subParts[0] : "") ||
+    fallbackCategory ||
+    "短剧";
+  const cover = String(raw?.cover || "");
+  const epCount = num(raw?.episode_cnt);
+  return {
+    book_id: seriesId,
+    series_id: seriesId,
+    vid: String(raw?.vid || ""),
+    title: String(raw?.title || ""),
+    author: String(raw?.copyright || "番茄短剧"),
+    cover_url: cover,
+    hd_cover_url: cover,
+    summary: String(raw?.video_desc || ""),
+    creation_status: "0",
+    status: epCount > 0 ? `短剧·全${epCount}集` : "短剧",
+    word_count: epCount,
+    episode_cnt: epCount,
+    duration: num(raw?.duration),
+    play_cnt: num(raw?.play_cnt),
+    read_count: num(raw?.play_cnt),
+    score: num(raw?.score) > 0 ? String(raw.score) : "",
+    category: cat,
+    sub_info: String(raw?.sub_title || raw?.rec_text || ""),
+    chapter_count: epCount,
+    media_type: "drama",
+    highlight_title: sanitizeHighlight(cell?.search_high_light?.title?.rich_text),
+  };
+}
+
+function normalizeAppCategoryBook(raw, fallbackCategory = "", fallbackGender = "", fallbackType = "") {
   const bookId = String(raw?.book_id ?? "");
   if (!bookId || bookId === "0") return null;
   const thumb = String(raw.thumb_url || "");
@@ -285,6 +393,8 @@ function normalizeAppCategoryBook(raw, fallbackCategory = "", fallbackGender = "
     chapter_count: num(raw.serial_count),
     last_chapter_title: String(raw.last_chapter_title || ""),
     update_time: lastTs > 0 ? formatDateTime(lastTs * 1000) : "",
+    genre: raw.genre != null ? String(raw.genre) : undefined,
+    media_type: resolveMediaType(raw, fallbackType),
   };
 }
 
@@ -360,6 +470,7 @@ function normalizeSearchBook(raw, cell) {
     update_time: formatDateTime(num(raw.last_publish_time) * 1000),
     highlight_title: sanitizeHighlight(hl?.title?.rich_text),
     genre: raw.genre != null ? String(raw.genre) : undefined,
+    media_type: resolveMediaType(raw),
   };
 }
 
@@ -373,13 +484,24 @@ function collectBooks(cells) {
       seen.add(book.book_id);
       books.push(book);
     }
+    for (const rawVideo of cell?.video_data ?? []) {
+      const drama = normalizeVideoItem(rawVideo, "", cell);
+      if (!drama || seen.has(drama.book_id)) continue;
+      seen.add(drama.book_id);
+      books.push(drama);
+    }
   };
-  const results = cells.filter((c) => Number(c?.show_type) === RESULT_SHOW_TYPE);
+  const results = cells.filter((c) => {
+    const st = Number(c?.show_type);
+    return st === RESULT_SHOW_TYPE || st === 334 || st === 369 || st === 405 || st === 412;
+  });
   if (results.length) {
     results.forEach(take);
     return books;
   }
-  cells.filter((c) => Array.isArray(c?.book_data) && c.book_data.length).forEach(take);
+  cells
+    .filter((c) => (Array.isArray(c?.book_data) && c.book_data.length) || (Array.isArray(c?.video_data) && c.video_data.length))
+    .forEach(take);
   return books;
 }
 
@@ -461,6 +583,7 @@ export class FanqieClient {
     this.env = env;
     this.fetch = fetchImpl;
     this.deviceManager = deviceManager || getSharedDeviceManager(env, fetchImpl);
+    this.hongguo = new HongguoClient(this.deviceManager?.kv || null, fetchImpl);
   }
 
   async _appRequestOnce(path, query, extraHeaders = {}) {
@@ -527,9 +650,10 @@ export class FanqieClient {
 
   // ----------------------------- Search -----------------------------
 
-  async search({ query, passback = 0, selectedItems = [], tabType = BOOK_TAB_TYPE, raw = false }) {
+  async search({ query, passback = 0, selectedItems = [], tabType = BOOK_TAB_TYPE, type = "", raw = false }) {
+    const cleanTabType = resolveSearchTabType(tabType, type);
     const selected =
-      Number(tabType) === BOOK_TAB_TYPE
+      cleanTabType === BOOK_TAB_TYPE
         ? (Array.isArray(selectedItems) ? selectedItems : String(selectedItems).split(","))
             .map((s) => s.trim())
             .filter(Boolean)
@@ -539,19 +663,19 @@ export class FanqieClient {
       query,
       passback: String(passback),
       selected_items: selected,
-      tab_type: String(tabType),
+      tab_type: String(cleanTabType),
     });
     if (raw) return j;
     if (j?.code !== undefined && j.code !== 0) {
       throw new Error(j.message || `搜索失败(code=${j.code})`);
     }
     const tabs = Array.isArray(j?.search_tabs) ? j.search_tabs : [];
-    const current = tabs.find((t) => num(t?.tab_type) === Number(tabType)) || tabs[0];
+    const current = tabs.find((t) => num(t?.tab_type) === cleanTabType) || tabs[0];
     const cells = Array.isArray(current?.data) ? current.data : [];
     const books = collectBooks(cells);
     return {
       query,
-      tab_type: Number(tabType),
+      tab_type: cleanTabType,
       books,
       next_passback: num(current?.passback) || Number(passback) + Math.max(books.length, 1),
       has_more: Boolean(current?.has_more) && books.length > 0,
@@ -611,6 +735,10 @@ export class FanqieClient {
       throw new Error(`未找到书籍: ${bookId}`);
     }
     const meta = extractBookMeta(bookInfo);
+    meta.media_type = resolveMediaType(bookInfo);
+    if (bookInfo.drama_chapter_number) {
+      meta.episode_cnt = num(bookInfo.drama_chapter_number);
+    }
     if (withCatalog) {
       const catalog = await this.getCatalog(bookId);
       meta.volume_list = catalog.volume_list;
@@ -896,23 +1024,164 @@ export class FanqieClient {
     }));
   }
 
-  async getPlayInfo(itemIds, toneId) {
+  async getPlayInfo(itemIds, toneId = "0", { bookId = "" } = {}) {
     const ids = (Array.isArray(itemIds) ? itemIds : String(itemIds).split(","))
       .map((s) => s.trim())
       .filter(Boolean)
       .join(",");
-    const j = await this.appGetJson("/reader/audio/playinfo/", {
+    let activeTone = String(toneId ?? "0");
+    let j = await this.appGetJson("/reader/audio/playinfo/", {
       item_ids: ids,
-      tone_id: String(toneId),
+      tone_id: activeTone,
     });
-    const list = Array.isArray(j?.data) ? j.data : [];
+    let list = Array.isArray(j?.data) ? j.data : [];
+
+    // Some books (TTS-only novels vs human-narrated genre=4 books) require an available tone_id.
+    if (list.length === 0 && activeTone === "0") {
+      if (bookId) {
+        try {
+          const tones = await this.getBookAvailableTones(bookId);
+          if (tones.length > 0) {
+            activeTone = String(tones[0].id);
+            j = await this.appGetJson("/reader/audio/playinfo/", { item_ids: ids, tone_id: activeTone });
+            list = Array.isArray(j?.data) ? j.data : [];
+          }
+        } catch {
+          // ignore tone fallback lookup error
+        }
+      }
+      if (list.length === 0) {
+        for (const fallbackTone of ["97", "51"]) {
+          j = await this.appGetJson("/reader/audio/playinfo/", { item_ids: ids, tone_id: fallbackTone });
+          list = Array.isArray(j?.data) ? j.data : [];
+          if (list.length > 0) {
+            activeTone = fallbackTone;
+            break;
+          }
+        }
+      }
+    }
+
     return list.map((item) => ({
       item_id: String(item.item_id ?? ""),
       vid: item.vid || "",
+      tone_id: activeTone,
       urls: [item.main_url, item.backup_url].filter(Boolean),
       is_encrypt: Boolean(item.is_encrypt),
       key: item.is_encrypt ? decryptSpadeA(item.encryption_key) : "",
     }));
+  }
+
+  async getAudioStreamPayload({ itemId, bookId = "", toneId = "" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const list = await this.getPlayInfo(cleanItemId, toneId || "0", { bookId });
+    const entry = list[0];
+    if (!entry || !entry.urls?.length) {
+      throw new Error(`未获取到音频播放地址 (item_id=${cleanItemId})`);
+    }
+
+    let lastErr = null;
+    for (const url of entry.urls) {
+      try {
+        const res = await this.fetch(url, { referrerPolicy: "no-referrer" });
+        if (!res.ok) {
+          lastErr = new Error(`音频流拉取失败 (HTTP ${res.status})`);
+          continue;
+        }
+        const raw = new Uint8Array(await res.arrayBuffer());
+        const isDecrypted = Boolean(entry.is_encrypt && entry.key);
+        const body = isDecrypted ? await decryptCencMp4InPlace(raw, entry.key) : raw;
+        const upstreamCt = res.headers.get("content-type") || "audio/mp4";
+        return {
+          body,
+          contentType: isDecrypted ? "audio/mp4" : upstreamCt,
+          item_id: entry.item_id,
+          vid: entry.vid,
+          tone_id: entry.tone_id,
+          decrypted: isDecrypted,
+        };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("音频流拉取失败");
+  }
+
+  async getVideoPlayInfo({ itemId, seriesId = "", episodeIndex = 0, quality = "" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const idx = Math.max(0, parseInt(String(episodeIndex || 0), 10) || 0);
+    const playback = await this.hongguo.resolvePlayback(cleanItemId, { quality });
+    let publicFallbackUrl = "";
+    if (seriesId && idx < 3) {
+      const fb = await this.hongguo.resolvePublicFallback(seriesId, idx);
+      if (fb?.video_url) publicFallbackUrl = fb.video_url;
+    }
+    return {
+      ...playback,
+      series_id: String(seriesId || ""),
+      episode_index: idx,
+      public_fallback_url: publicFallbackUrl,
+    };
+  }
+
+  async getVideoStreamPayload({ itemId, seriesId = "", episodeIndex = 0, quality = "" } = {}) {
+    const cleanItemId = String(itemId || "").trim();
+    if (!cleanItemId) throw new Error("缺少必填参数 item_id");
+    const idx = Math.max(0, parseInt(String(episodeIndex || 0), 10) || 0);
+
+    // For episodes 0..2 when no explicit high-bitrate quality is forced, try unencrypted Hongguo web MP4 first
+    if (seriesId && idx < 3 && !quality) {
+      const fb = await this.hongguo.resolvePublicFallback(seriesId, idx);
+      if (fb?.video_url) {
+        try {
+          const res = await this.fetch(fb.video_url, { referrerPolicy: "no-referrer" });
+          if (res.ok) {
+            const raw = new Uint8Array(await res.arrayBuffer());
+            return {
+              body: raw,
+              contentType: "video/mp4",
+              item_id: cleanItemId,
+              series_id: String(seriesId),
+              definition: "fallback",
+              codec: "h264",
+              decrypted: false,
+            };
+          }
+        } catch {
+          // fall through to signed video_model/v1
+        }
+      }
+    }
+
+    const playback = await this.hongguo.resolvePlayback(cleanItemId, { quality });
+    const urls = [playback.video_url, playback.backup_url].filter(Boolean);
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const res = await this.fetch(url, { referrerPolicy: "no-referrer" });
+        if (!res.ok) {
+          lastErr = new Error(`视频流拉取失败 (HTTP ${res.status})`);
+          continue;
+        }
+        const raw = new Uint8Array(await res.arrayBuffer());
+        const isDecrypted = Boolean(playback.protected && playback.key);
+        const body = isDecrypted ? await decryptCencMp4InPlace(raw, playback.key) : raw;
+        return {
+          body,
+          contentType: "video/mp4",
+          item_id: cleanItemId,
+          series_id: String(seriesId || ""),
+          definition: playback.definition,
+          codec: playback.codec,
+          decrypted: isDecrypted,
+        };
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error("视频流拉取失败");
   }
 
   async getChapterParagraphTimeTag(itemId, toneId) {
@@ -1050,9 +1319,13 @@ export class FanqieClient {
     return { categories, rawResp: j };
   }
 
-  async getCategoryList({ gender = "1", source = "app", raw = false } = {}) {
+  async getCategoryList({ gender = "1", type = "", genreType = "", source = "app", raw = false } = {}) {
     const mode = String(source || "app").toLowerCase();
-    const genders = String(gender).toLowerCase() === "all" ? [1, 0] : [Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1];
+    const resolved = resolveCategoryGenreType(type, genreType, Number(gender) === 0 ? 0 : 1);
+    const genders =
+      String(gender).toLowerCase() === "all"
+        ? [1, 0]
+        : [Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : resolved.gender];
 
     const fetchOne = async (g) => {
       if (mode === "web") {
@@ -1082,6 +1355,8 @@ export class FanqieClient {
     const usedSource = batch[0]?.usedSource || "app";
     return {
       source: usedSource,
+      type: resolved.type,
+      genre_type: resolved.genreType,
       gender: genders.length === 1 ? genders[0] : "all",
       total: categories.length,
       categories,
@@ -1089,8 +1364,10 @@ export class FanqieClient {
     };
   }
 
-  async _getCategoryBooksApp({ categoryId, gender, statusObj, wordObj, sortObj, page, limit, offset, hasExplicitOffset }) {
+  async _getCategoryBooksApp({ categoryId, gender, genreType = "0", mediaType = "novel", statusObj, wordObj, sortObj, page, limit, offset, hasExplicitOffset }) {
+    const isMediaTypeWithWords = mediaType === "novel" || mediaType === "publish";
     const matchesWordRange = (book) => {
+      if (!isMediaTypeWithWords) return true;
       if (wordObj.minWords > 0 && book.word_count < wordObj.minWords) return false;
       if (wordObj.maxWords < Infinity && book.word_count >= wordObj.maxWords) return false;
       return true;
@@ -1100,6 +1377,7 @@ export class FanqieClient {
       const j = await this.appGetJson("/bookapi/new_category/landing/v/", {
         category_id: String(categoryId),
         gender: String(gender),
+        genre_type: String(genreType),
         book_status: statusObj.appValue,
         word_number: String(wordNum),
         sort_by: sortObj.appValue,
@@ -1111,8 +1389,11 @@ export class FanqieClient {
       }
       const d = j.data;
       const catName = String(d?.category?.name || d?.category_desc?.name || "");
+      const rawVideos = Array.isArray(d.video_info) ? d.video_info : [];
       const rawBooks = Array.isArray(d.book_info) ? d.book_info : [];
-      const normalized = rawBooks.map((b) => normalizeAppCategoryBook(b, catName, gender)).filter(Boolean);
+      const normalized = rawVideos.length
+        ? rawVideos.map((v) => normalizeVideoItem(v, catName)).filter(Boolean)
+        : rawBooks.map((b) => normalizeAppCategoryBook(b, catName, gender, mediaType)).filter(Boolean);
       const rawNextOffset = num(d.offset) > chunkOffset ? num(d.offset) : chunkOffset + normalized.length;
       return {
         rawResp: j,
@@ -1124,7 +1405,7 @@ export class FanqieClient {
       };
     };
 
-    if (wordObj.exactUpstream) {
+    if (!isMediaTypeWithWords || wordObj.exactUpstream) {
       const chunk = await fetchChunk(wordObj.appValue, limit, offset);
       return {
         usedSource: "app",
@@ -1227,6 +1508,8 @@ export class FanqieClient {
   async getCategoryBooks({
     categoryId,
     gender = "1",
+    type = "",
+    genreType = "",
     source = "app",
     status = "all",
     wordCount = "all",
@@ -1236,7 +1519,9 @@ export class FanqieClient {
     offset,
     raw = false,
   } = {}) {
-    const cleanGender = Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1;
+    const baseGender = Number(gender) === 0 ? 0 : Number(gender) === 2 ? 2 : 1;
+    const resolvedGenre = resolveCategoryGenreType(type, genreType, baseGender);
+    const cleanGender = resolvedGenre.gender;
     const cleanLimit = Math.max(1, Math.min(100, parseInt(limit, 10) || 20));
     const cleanPage = Math.max(1, parseInt(page, 10) || 1);
     const hasExplicitOffset = offset !== undefined && offset !== "" && Number.isFinite(Number(offset));
@@ -1249,9 +1534,9 @@ export class FanqieClient {
     const wordObj = normalizeCategoryWordCount(wordCount, reqSource === "web" ? "web" : "app");
     const sortObj = normalizeCategorySort(sort);
 
-    // `source=auto` routes fine-grained Web 5-tier word_count (30-50/50-100/100-200) to Web,
-    // while `source=app` (default) always prefers App and falls back to Web only on error.
-    const preferWeb = reqSource === "web" || (reqSource === "auto" && wordObj.webOnly);
+    // Only novel/publish support Web library fallback; drama/audio/comic require App landing/v with genre_type.
+    const canFallbackWeb = resolvedGenre.type === "novel" || resolvedGenre.type === "publish";
+    const preferWeb = canFallbackWeb && (reqSource === "web" || (reqSource === "auto" && wordObj.webOnly));
 
     let result;
     if (preferWeb) {
@@ -1269,6 +1554,8 @@ export class FanqieClient {
         result = await this._getCategoryBooksApp({
           categoryId,
           gender: cleanGender,
+          genreType: resolvedGenre.genreType,
+          mediaType: resolvedGenre.type,
           statusObj,
           wordObj,
           sortObj,
@@ -1283,6 +1570,8 @@ export class FanqieClient {
         result = await this._getCategoryBooksApp({
           categoryId,
           gender: cleanGender,
+          genreType: resolvedGenre.genreType,
+          mediaType: resolvedGenre.type,
           statusObj,
           wordObj,
           sortObj,
@@ -1292,6 +1581,7 @@ export class FanqieClient {
           hasExplicitOffset,
         });
       } catch (err) {
+        if (!canFallbackWeb) throw err;
         result = await this._getCategoryBooksWeb({
           categoryId,
           gender: cleanGender,
@@ -1308,6 +1598,8 @@ export class FanqieClient {
 
     return {
       source: result.usedSource,
+      type: resolvedGenre.type,
+      genre_type: resolvedGenre.genreType,
       category_id: String(categoryId),
       category_name: result.category_name,
       gender: cleanGender,

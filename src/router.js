@@ -1,7 +1,8 @@
 // Unified Web API Router for EdgeOne Pages Functions, EdgeOne Edge Functions, and Node dev server.
 
+import { buildRangeResponse } from "./cenc.js";
 import { FanqieClient } from "./client.js";
-import { buildLegadoSource, buildUserscript } from "./clients.js";
+import { buildLegadoESource, buildLegadoSource, buildUserscript } from "./clients.js";
 import { getEnvVar, getSharedDeviceManager } from "./device.js";
 import { decryptFontText, listSupportedFonts } from "./font.js";
 
@@ -63,22 +64,26 @@ export function getApiManifest() {
       { method: "GET", path: "/api/health", description: "健康检查与设备状态" },
       { method: "GET", path: "/api/device/info", params: "init=0|1", description: "当前注册设备与完整硬件指纹信息" },
       { method: "POST", path: "/api/device/refresh", description: "强制重新注册匿名设备与密钥" },
-      { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type, selected_items, raw" },
+      { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type(1|2|3|5|8|11|19), type(novel|audio|comic|drama|manju), selected_items, raw" },
       { method: "GET", path: "/api/search/landing", params: "raw", description: "热搜词与搜索推荐" },
-      { method: "GET", path: "/api/category/list", params: "gender=1|0|2|all, source=app|web, raw", description: "统一分类列表（默认 App 端，兼容 Web 端）" },
-      { method: "GET", path: "/api/category/books", params: "category_id, gender, source=app|web|auto, status, word_count, sort, page, limit, offset, raw", description: "统一分类书单（默认 App 端，兼容 Web 端并统一筛选参数与返回结构）" },
+      { method: "GET", path: "/api/category/list", params: "gender=1|0|2|all, type=novel|audio|comic|drama|publish, genre_type, source=app|web, raw", description: "统一分类列表（默认 App 端，兼容 Web 端与多内容类型）" },
+      { method: "GET", path: "/api/category/books", params: "category_id, gender, type=novel|audio|comic|drama|publish, genre_type, source=app|web|auto, status, word_count, sort, page, limit, offset, raw", description: "统一分类书单（支持小说/听书/漫画/短剧/出版筛选）" },
       { method: "GET", path: "/api/book/info", aliases: ["/info"], params: "book_id, with_catalog, raw", description: "书籍详情" },
       { method: "GET", path: "/api/book/catalog", aliases: ["/catalog"], params: "book_id, raw", description: "书籍目录与分卷" },
       { method: "GET", path: "/api/chapter/content", aliases: ["/content"], params: "item_id, format=raw|text|both", description: "单章解密正文（小说/漫画）" },
       { method: "GET/POST", path: "/api/chapter/batch", params: "item_ids(<=30), book_id, format=raw|text|both", description: "批量解密章节正文" },
       { method: "GET", path: "/api/chapter/info", params: "item_id | item_ids(<=100)", description: "章节元信息" },
       { method: "GET", path: "/api/audio/tones", params: "book_id", description: "听书可用音色列表" },
-      { method: "GET", path: "/api/audio/playinfo", params: "item_id|item_ids, tone_id", description: "听书播放地址与解密密钥" },
+      { method: "GET", path: "/api/audio/playinfo", params: "item_id|item_ids, tone_id(可选), book_id(可选)", description: "听书播放地址与解密密钥（兼容流代理地址 stream_url）" },
+      { method: "GET", path: "/api/audio/stream", params: "item_id, tone_id(可选), book_id(可选)", description: "听书透明解密音频流代理（直接输出可播 .m4a，支持 Range）" },
       { method: "GET", path: "/api/audio/timepoint", params: "item_id, tone_id", description: "听书段落时间戳" },
+      { method: "GET", path: "/api/video/playinfo", params: "item_id, series_id(可选), index(可选), quality=360p|480p|540p|720p|1080p", description: "短剧视频播放信息（含直链、流地址 stream_url 与解密密钥）" },
+      { method: "GET", path: "/api/video/stream", params: "item_id, series_id(可选), index(可选), quality=360p|480p|540p|720p|1080p", description: "短剧透明解密视频流代理（直接输出可播 .mp4，支持 Range）" },
       { method: "GET", path: "/api/comic/image", params: "url, key", description: "漫画加密图片代理与 AES-GCM 解密" },
       { method: "GET/POST", path: "/api/font/decrypt", params: "text, font_id", description: "网页版自定义字体解密" },
       { method: "GET", path: "/api/book/css", params: "uri | css_map, scope", description: "获取书籍样式表" },
       { method: "GET", path: "/api/legado.json", aliases: ["/api/client/legado"], params: "api_key(可选), download=0|1", description: "获取适配当前域名的 Legado（阅读）书源 JSON" },
+      { method: "GET", path: "/api/legado-e.json", aliases: ["/api/client/legado-e"], params: "api_key(可选), download=0|1", description: "获取适配 Luoyacheng/legado-E（阅读 Sigma）的番茄小说/漫画/听书/短剧全套书源 JSON" },
       { method: "GET", path: "/api/fqweb-edge-helper.user.js", aliases: ["/api/client/userscript.user.js"], params: "api_key(可选)", description: "点击直接安装到油猴（Tampermonkey）的番茄小说助手脚本" },
       { method: "GET", path: "/reading/*", description: "兼容原版 FQWeb 的签名透传代理" },
     ],
@@ -98,7 +103,7 @@ export async function handleRequest(request, env = {}, options = {}) {
     return ok(getApiManifest());
   }
 
-  // Public Client Distribution Endpoints (Legado Book Source & Tampermonkey Userscript)
+  // Public Client Distribution Endpoints (Legado Book Sources & Tampermonkey Userscript)
   if (path === "/api/legado.json" || path === "/api/client/legado" || path === "/api/client/legado.json") {
     const clientApiKey = (url.searchParams.get("api_key") || "").trim();
     const sources = buildLegadoSource(url.origin, clientApiKey);
@@ -107,6 +112,25 @@ export async function handleRequest(request, env = {}, options = {}) {
     };
     if (url.searchParams.get("download") === "1") {
       extraHeaders["Content-Disposition"] = 'attachment; filename="legado-source.json"';
+    }
+    return new Response(JSON.stringify(sources, null, 2), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        ...CORS_HEADERS,
+        ...extraHeaders,
+      },
+    });
+  }
+
+  if (path === "/api/legado-e.json" || path === "/api/client/legado-e" || path === "/api/client/legado-e.json") {
+    const clientApiKey = (url.searchParams.get("api_key") || "").trim();
+    const sources = buildLegadoESource(url.origin, clientApiKey);
+    const extraHeaders = {
+      "Cache-Control": clientApiKey ? "private, no-store" : "public, max-age=300",
+    };
+    if (url.searchParams.get("download") === "1") {
+      extraHeaders["Content-Disposition"] = 'attachment; filename="legado-e-source.json"';
     }
     return new Response(JSON.stringify(sources, null, 2), {
       status: 200,
@@ -187,9 +211,10 @@ export async function handleRequest(request, env = {}, options = {}) {
             ? (page - 1) * 10
             : 0;
       const tabType = parseInt(q("tab_type") || "1", 10) || 1;
+      const type = q("type");
       const selectedItems = q("selected_items");
 
-      const data = await client.search({ query, passback, selectedItems, tabType, raw: isRaw });
+      const data = await client.search({ query, passback, selectedItems, tabType, type, raw: isRaw });
       return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=60" });
     }
 
@@ -202,8 +227,10 @@ export async function handleRequest(request, env = {}, options = {}) {
     // 2b. Unified Category List (App primary, Web compatible)
     if (path === "/api/category/list") {
       const gender = q("gender", "1");
+      const type = q("type");
+      const genreType = q("genre_type") || q("genreType");
       const source = q("source", "app");
-      const data = await client.getCategoryList({ gender, source, raw: isRaw });
+      const data = await client.getCategoryList({ gender, type, genreType, source, raw: isRaw });
       return isRaw ? jsonResponse(data) : ok(data, { "Cache-Control": "public, max-age=1800" });
     }
 
@@ -212,6 +239,8 @@ export async function handleRequest(request, env = {}, options = {}) {
       const categoryId = q("category_id") || q("categoryId");
       if (!categoryId) return fail("缺少必填参数 category_id", 400);
       const gender = q("gender", "1");
+      const type = q("type");
+      const genreType = q("genre_type") || q("genreType");
       const source = q("source", "app");
       const status = q("status") || q("creation_status") || q("book_status") || "all";
       const wordCount = q("word_count") || q("word_number") || q("word_type") || "all";
@@ -223,6 +252,8 @@ export async function handleRequest(request, env = {}, options = {}) {
       const data = await client.getCategoryBooks({
         categoryId,
         gender,
+        type,
+        genreType,
         source,
         status,
         wordCount,
@@ -291,22 +322,70 @@ export async function handleRequest(request, env = {}, options = {}) {
       return ok(data, { "Cache-Control": "public, max-age=600" });
     }
 
-    // 9. Audiobook Play Info (with SpadeA decrypted key)
+    // 9. Audiobook Play Info (with SpadeA decrypted key & stream proxy URL)
     if (path === "/api/audio/playinfo") {
       const itemIds = q("item_ids") || q("item_id") || q("itemId");
-      const toneId = q("tone_id") || q("toneId");
-      if (!itemIds || !toneId) return fail("缺少必填参数 item_id(s) 或 tone_id", 400);
-      const data = await client.getPlayInfo(itemIds, toneId);
-      return ok(data);
+      const toneId = q("tone_id") || q("toneId") || "0";
+      const bookId = q("book_id") || q("bookId");
+      if (!itemIds) return fail("缺少必填参数 item_id(s)", 400);
+      const apiKeyParam = q("api_key") ? `&api_key=${encodeURIComponent(q("api_key"))}` : "";
+      const bookParam = bookId ? `&book_id=${encodeURIComponent(bookId)}` : "";
+      const list = await client.getPlayInfo(itemIds, toneId, { bookId });
+      const enriched = list.map((item) => ({
+        ...item,
+        stream_url: `${url.origin}/api/audio/stream?item_id=${encodeURIComponent(item.item_id)}&tone_id=${encodeURIComponent(item.tone_id || toneId)}${bookParam}${apiKeyParam}`,
+      }));
+      return ok(enriched);
+    }
+
+    // 9b. Audiobook Transparent CENC-Decrypted Stream (.m4a)
+    if (path === "/api/audio/stream") {
+      const itemId = q("item_id") || q("itemId") || q("item_ids");
+      const toneId = q("tone_id") || q("toneId") || "0";
+      const bookId = q("book_id") || q("bookId");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const payload = await client.getAudioStreamPayload({ itemId, bookId, toneId });
+      return buildRangeResponse(payload.body, payload.contentType, request.headers.get("range") || "", CORS_HEADERS);
     }
 
     // 10. Audiobook Timepoints
     if (path === "/api/audio/timepoint") {
       const itemId = q("item_id") || q("itemId");
-      const toneId = q("tone_id") || q("toneId");
-      if (!itemId || !toneId) return fail("缺少必填参数 item_id 或 tone_id", 400);
+      const toneId = q("tone_id") || q("toneId") || "0";
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
       const data = await client.getChapterParagraphTimeTag(itemId, toneId);
       return ok(data, { "Cache-Control": "public, max-age=600" });
+    }
+
+    // 10b. Short Drama Video Play Info
+    if (path === "/api/video/playinfo") {
+      const itemId = q("item_id") || q("itemId") || q("episode_id");
+      const seriesId = q("series_id") || q("seriesId") || q("book_id");
+      const index = q("index") || q("ep") || "0";
+      const quality = q("quality");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const data = await client.getVideoPlayInfo({ itemId, seriesId, episodeIndex: index, quality });
+      const extraQs = [
+        seriesId ? `series_id=${encodeURIComponent(seriesId)}` : "",
+        index !== "" ? `index=${encodeURIComponent(index)}` : "",
+        quality ? `quality=${encodeURIComponent(quality)}` : "",
+        q("api_key") ? `api_key=${encodeURIComponent(q("api_key"))}` : "",
+      ]
+        .filter(Boolean)
+        .join("&");
+      const streamUrl = `${url.origin}/api/video/stream?item_id=${encodeURIComponent(data.item_id)}${extraQs ? `&${extraQs}` : ""}`;
+      return ok({ ...data, stream_url: streamUrl });
+    }
+
+    // 10c. Short Drama Transparent CENC-Decrypted Stream (.mp4)
+    if (path === "/api/video/stream") {
+      const itemId = q("item_id") || q("itemId") || q("episode_id");
+      const seriesId = q("series_id") || q("seriesId") || q("book_id");
+      const index = q("index") || q("ep") || "0";
+      const quality = q("quality");
+      if (!itemId) return fail("缺少必填参数 item_id", 400);
+      const payload = await client.getVideoStreamPayload({ itemId, seriesId, episodeIndex: index, quality });
+      return buildRangeResponse(payload.body, payload.contentType, request.headers.get("range") || "", CORS_HEADERS);
     }
 
     // 11. Comic Encrypted Image Proxy & Decrypt

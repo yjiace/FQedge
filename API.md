@@ -80,10 +80,10 @@
 | 系统 | `GET` | `/api/health` | `/health` | 无 | 健康检查、设备脱敏状态、KV 状态与支持字体列表 |
 | 运维 | `GET` | `/api/device/info` | - | 无 | 查看当前注册设备、密钥状态与完整硬件指纹（支持 `init=1` 自动初始化） |
 | 运维 | `POST` | `/api/device/refresh` | - | 无 | 强制丢弃旧设备并重新注册新设备与密钥 |
-| 搜索 | `GET` | `/api/search` | `/search` | 60s | 搜索（`1` 综合 / `2` 听书 / `3` 书籍 / `5` 全文 / `8` 漫画） |
+| 搜索 | `GET` | `/api/search` | `/search` | 60s | 搜索（支持 `tab_type`：`1` 综合 / `2` 听书 / `3` 书籍 / `5` 全文 / `8` 漫画 / `11` 短剧 / `19` 漫剧，或 `type=novel\|audio\|comic\|drama\|manju`） |
 | 搜索 | `GET` | `/api/search/landing` | - | 300s | 搜索页热搜词与推荐书籍 |
-| 发现 | `GET` | `/api/category/list` | - | 1800s | 统一分类列表（默认 App 端，支持 `source=app\|web` 与自动降级） |
-| 发现 | `GET` | `/api/category/books` | - | 120s | 统一分类书单（默认 App 端，兼容 Web 端并统一筛选参数与返回结构） |
+| 发现 | `GET` | `/api/category/list` | - | 1800s | 统一分类列表（支持 `type=novel\|audio\|comic\|drama\|publish` 与 `genre_type`） |
+| 发现 | `GET` | `/api/category/books` | - | 120s | 统一分类书单（支持小说/听书/漫画/短剧/出版筛选，默认 App 端并兼容 Web 端） |
 | 书籍 | `GET` | `/api/book/info` | `/info` | 300s | 获取书籍详情（可选附带完整目录） |
 | 书籍 | `GET` | `/api/book/catalog` | `/catalog` | 300s | 获取书籍分卷与全部章节目录 |
 | 书籍 | `GET` | `/api/book/css` | - | 86400s | 拉取书籍样式表并支持选择器作用域化 |
@@ -91,11 +91,15 @@
 | 正文 | `GET/POST` | `/api/chapter/batch` | - | 无 | 批量获取并解密章节内容（单次最多 30 章） |
 | 正文 | `GET` | `/api/chapter/info` | - | 300s | 查询单章或多章元信息（单次最多 100 章） |
 | 听书 | `GET` | `/api/audio/tones` | - | 600s | 获取书籍可用的 AI 听书音色列表 |
-| 听书 | `GET` | `/api/audio/playinfo` | - | 无 | 获取听书音频播放地址与解密后的播放密钥 |
+| 听书 | `GET` | `/api/audio/playinfo` | - | 无 | 获取听书音频播放地址、透明流代理 `stream_url` 与解密密钥 |
+| 听书 | `GET` | `/api/audio/stream` | - | 无 | 听书透明解密音频流代理（输出可播 `.m4a`，支持 HTTP `Range`） |
 | 听书 | `GET` | `/api/audio/timepoint` | - | 600s | 获取听书段落时间轴标记 |
+| 短剧 | `GET` | `/api/video/playinfo` | - | 无 | 获取短剧视频播放信息、直链、`stream_url` 与解密密钥 |
+| 短剧 | `GET` | `/api/video/stream` | - | 无 | 短剧透明解密视频流代理（输出可播 `.mp4`，支持 HTTP `Range`） |
 | 漫画 | `GET` | `/api/comic/image` | - | 86400s | 代理下载并 AES-GCM 解密漫画加密图片 |
 | 工具 | `GET/POST` | `/api/font/decrypt` | - | 无 | 解密番茄网页版自定义字体混淆文本 |
 | 客户端 | `GET` | `/api/legado.json` | `/api/client/legado` | 300s | 返回自动适配当前域名的 Legado（阅读 App）书源 JSON 数组（支持 `api_key`、`download=1`） |
+| 客户端 | `GET` | `/api/legado-e.json` | `/api/client/legado-e` | 300s | 返回适配 `Luoyacheng/legado-E`（阅读 Sigma）的小说/漫画/听书/短剧全套书源 JSON |
 | 客户端 | `GET` | `/api/fqweb-edge-helper.user.js` | `/api/client/userscript.user.js` | 300s | 返回 `application/javascript` 油猴脚本，浏览器点击可直接唤起油猴安装（支持 `api_key`） |
 | 兼容 | `GET` | `/reading/*` | - | 无 | 兼容原 FQWeb 的签名透传代理 |
 
@@ -177,7 +181,8 @@ curl -X POST "https://your-domain.com/api/device/refresh" \
 | `query` | 是 | - | 搜索关键词（也支持别名 `q`、`keyword`） |
 | `passback` | 否 | `0` | 分页游标（使用上次返回的 `next_passback` 翻页） |
 | `page` | 否 | `1` | 兼容原 FQWeb 页码参数（未传 `passback` 时换算为 `(page - 1) * 10`） |
-| `tab_type` | 否 | `1` | 频道分类：`1` 综合（唯一支持 `selected_items` 筛选）、`2` 听书、`3` 书籍、`5` 全文、`8` 漫画 |
+| `tab_type` | 否 | `1` | 频道分类：`1` 综合（支持 `selected_items` 筛选）、`2` 听书、`3` 书籍、`5` 全文、`8` 漫画、`11` 短剧、`19` 漫剧 |
+| `type` | 否 | - | 类型别名：`all`、`audio`、`book`/`novel`、`comic`、`drama`/`video`、`manju`（传入后优先覆盖 `tab_type`） |
 | `selected_items` | 否 | 空 | 筛选条件 ID（逗号分隔，仅 `tab_type=1` 生效，来源见返回中的 `selector_rows`） |
 | `raw` | 否 | `0` | 传 `1` 或 `true` 直接返回上游原始 JSON |
 
@@ -223,6 +228,8 @@ curl "https://your-domain.com/api/search/landing"
 | 参数 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `gender` | 否 | `1` | 频道：`1` 男频、`0` 女频、`2` 出版/综合、`all` 合并男女频 |
+| `type` | 否 | `novel` | 内容类型：`novel`（小说）、`audio`（听书）、`comic`（漫画）、`drama`（短剧）、`publish`（出版） |
+| `genre_type` | 否 | `0` | 显式透传上游 `genre_type`（`0` 小说、`1` 听书、`110` 漫画、`130` 短剧、`160` 出版） |
 | `source` | 否 | `app` | 数据源：`app`（默认，失败降级 web）或 `web`（失败降级 app） |
 | `raw` | 否 | `0` | 传 `1` 直接返回上游原始 JSON |
 
@@ -234,6 +241,8 @@ curl "https://your-domain.com/api/search/landing"
 | :--- | :--- | :--- | :--- |
 | `category_id` | 是 | - | 分类 ID（兼容 `categoryId`） |
 | `gender` | 否 | `1` | `1` 男频、`0` 女频、`2` 出版/综合 |
+| `type` | 否 | `novel` | 内容类型：`novel`（小说）、`audio`（听书）、`comic`（漫画）、`drama`（短剧，解析 `video_info`）、`publish`（出版） |
+| `genre_type` | 否 | `0` | 显式指定上游 `genre_type`（`0`/`1`/`110`/`130`/`160`） |
 | `source` | 否 | `app` | `app`（默认优先 App）、`web`（强制 Web 端，支持 5 档细分字数并自动解密字体）、`auto`（传入 Web 专属 5 档字数时自动路由 Web，其余走 App） |
 | `status` | 否 | `all` | 连载状态（兼容 `creation_status`/`book_status`）：`all` 全部、`0` 已完结、`1` 连载中、`3` 今日更新（App 专属） |
 | `word_count` | 否 | `all` | 字数范围（兼容 `word_number`/`word_type`）：<br>- **App 6 档**：`all` 不限、`lt30`（30万以内）、`gt30`（30万以上）、`gt50`（50万以上）、`gt100`（100万以上）、`gt200`（200万以上）、`gt300`（300万以上），并向后兼容 `lt100` / `100-300`<br>- **Web 5 档**：`lt30`（30万以下）、`30-50`（30-50万）、`50-100`（50-100万）、`100-200`（100-200万）、`gt200`（200万以上） |
@@ -387,37 +396,76 @@ curl "https://your-domain.com/api/audio/tones?book_id=7143038691944959011"
 | 参数 | 必填 | 说明 |
 | :--- | :--- | :--- |
 | `item_id` 或 `item_ids` | 是 | 单个或多个（逗号分隔）章节 ID |
-| `tone_id` | 是 | 音色 ID（来自 `/api/audio/tones`） |
+| `tone_id` | 否 | 音色 ID（默认 `0` 适配真人有声书；若传入 `book_id` 则对纯 AI 听书自动回退可用音色） |
+| `book_id` | 否 | 书籍 ID（辅助音色自动匹配与生成 `stream_url`） |
 
 ```bash
-curl "https://your-domain.com/api/audio/playinfo?item_id=10001&tone_id=1"
+curl "https://your-domain.com/api/audio/playinfo?item_id=10001&book_id=7143038691944959011&tone_id=0"
 ```
 
-返回 `data`：
+返回 `data`（每项附加可直接播放的 `stream_url`）：
 ```json
 [
   {
     "item_id": "10001",
     "vid": "v02...",
+    "tone_id": "0",
     "urls": ["https://...", "https://..."],
+    "stream_url": "https://your-domain.com/api/audio/stream?item_id=10001&tone_id=0&book_id=7143038691944959011",
     "is_encrypt": true,
     "key": "已通过 SpadeA 解密后的明文密钥"
   }
 ]
 ```
 
-### 7.3 获取段落时间戳 `GET /api/audio/timepoint`
+### 7.3 听书透明解密音频流 `GET /api/audio/stream`
+
+自动拉取上游 CENC 加密音频并完成 AES-128-CTR MP4 原地解密，直接输出标准可播放 `.m4a`（`Content-Type: audio/mp4`，支持 HTTP `Range` 206 断点寻址，可供 `legado-E` / ExoPlayer / 浏览器直接播放）。
+
+| 参数 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `item_id` | 是 | - | 章节 ID |
+| `tone_id` | 否 | `0` | 音色 ID |
+| `book_id` | 否 | - | 书籍 ID（用于纯 AI 音色自动回退） |
+
+### 7.4 获取段落时间戳 `GET /api/audio/timepoint`
 
 | 参数 | 必填 | 说明 |
 | :--- | :--- | :--- |
 | `item_id` | 是 | 章节 ID |
-| `tone_id` | 是 | 音色 ID |
+| `tone_id` | 否 | 音色 ID（默认 `0`） |
 
 ```bash
 curl "https://your-domain.com/api/audio/timepoint?item_id=10001&tone_id=1"
 ```
 
 返回 `data`：`[{ startms, endms, startidx, endidx, is_title }]`。
+
+---
+
+## 7B. 短剧视频接口
+
+### 7B.1 获取短剧播放信息 `GET /api/video/playinfo`
+
+| 参数 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `item_id` | 是 | - | 短剧单集 ID（来自 `/api/book/catalog` 的 `item_id`） |
+| `series_id` | 否 | - | 短剧剧集 ID（用于前 3 集公开直链优先与生成 `stream_url`） |
+| `index` | 否 | `0` | 0-based 分集索引 |
+| `quality` | 否 | 自动（`540p`） | 清晰度：`360p` / `480p` / `540p` / `720p` / `1080p` |
+
+返回 `data` 包含 `item_id`、`vid`、`video_url`、`stream_url`、`public_fallback_url`、`definition`、`codec`、`width`、`height`、`duration`、`protected`、`key`、`streams[]`。
+
+### 7B.2 短剧透明解密视频流 `GET /api/video/stream`
+
+前 3 集优先走公开无加密 MP4（若未指定 `quality`），其余剧集自动通过匿名红果签名协议获取全集加密流并完成纯 JS CENC AES-128-CTR MP4 原地解密，输出标准可播 `.mp4`（支持 HTTP `Range` 206，专供 `legado-E` 视频播放器与浏览器直接播放）。
+
+| 参数 | 必填 | 默认值 | 说明 |
+| :--- | :--- | :--- | :--- |
+| `item_id` | 是 | - | 短剧单集 `item_id` |
+| `series_id` | 否 | - | 短剧 `series_id` |
+| `index` | 否 | `0` | 0-based 分集索引 |
+| `quality` | 否 | 自动 | 指定清晰度 `360p`/`480p`/`540p`/`720p`/`1080p` |
 
 ---
 

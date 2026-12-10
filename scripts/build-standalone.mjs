@@ -13,6 +13,8 @@ const rootDir = path.resolve(__dirname, "..");
 const MODULE_ORDER = [
   "src/crypto.js",
   "src/sign.js",
+  "src/cenc.js",
+  "src/hongguo.js",
   "src/font.js",
   "src/text.js",
   "src/device.js",

@@ -25,6 +25,7 @@ import { signRequest } from "../src/sign.js";
 import { decryptFontText, listSupportedFonts } from "../src/font.js";
 import { formatDateTime, hdCover, htmlToPlainText, scopeCss } from "../src/text.js";
 import { DeviceManager } from "../src/device.js";
+import { decryptCencMp4InPlace, buildRangeResponse } from "../src/cenc.js";
 import { FanqieClient, isAllowedImageUrl } from "../src/client.js";
 import { handleRequest } from "../src/router.js";
 import edgeApiHandler from "../edge-functions/api/[[default]].js";
@@ -693,4 +694,232 @@ test("standalone dist/edgeone-edge-function.js runs cleanly in simulated EdgeOne
   const homeHtml = await homeRes.text();
   assert.ok(homeHtml.includes("一键测试全部接口"));
   assert.ok(homeHtml.includes("手动重置设备"));
+});
+
+test("cenc: in-place CENC AES-128-CTR MP4 decryption & HTTP Range helper", async () => {
+  const keyHex = "00112233445566778899aabbccddeeff";
+  const keyBytes = new Uint8Array(keyHex.match(/../g).map((h) => parseInt(h, 16)));
+  const iv0 = new Uint8Array([0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88]);
+  const samplePlain = new TextEncoder().encode("HELLO_CENC_AUDIO_SAMPLE_DATA_0123456789!");
+
+  const counter = new Uint8Array(16);
+  counter.set(iv0);
+  const cryptoKey = await getSubtle().importKey("raw", keyBytes, { name: "AES-CTR" }, false, ["encrypt"]);
+  const encryptedSample = new Uint8Array(
+    await getSubtle().encrypt({ name: "AES-CTR", counter, length: 64 }, cryptoKey, samplePlain)
+  );
+
+  // Build minimal valid ISOBMFF MP4: ftyp + moov(trak(stbl(stsd(enca + sinf/frma) + stsz + stsc + stco) + senc)) + mdat
+  const te = new TextEncoder();
+  const box = (type, payload) => {
+    const out = new Uint8Array(8 + payload.length);
+    new DataView(out.buffer).setUint32(0, out.length, false);
+    out.set(te.encode(type), 4);
+    out.set(payload, 8);
+    return out;
+  };
+  const concat = (...arrs) => {
+    const out = new Uint8Array(arrs.reduce((s, a) => s + a.length, 0));
+    let o = 0;
+    for (const a of arrs) { out.set(a, o); o += a.length; }
+    return out;
+  };
+  const u32 = (n) => {
+    const b = new Uint8Array(4);
+    new DataView(b.buffer).setUint32(0, n, false);
+    return b;
+  };
+
+  const ftyp = box("ftyp", concat(te.encode("isom"), u32(512), te.encode("isommp41")));
+  const frma = box("frma", te.encode("mp4a"));
+  const sinf = box("sinf", frma);
+  // enca sample entry has 28 bytes of fixed AudioSampleEntry header after 8-byte box header before sinf
+  const enca = box("enca", concat(new Uint8Array(28), sinf));
+  const stsd = box("stsd", concat(u32(0), u32(1), enca));
+  const stsz = box("stsz", concat(u32(0), u32(samplePlain.length), u32(1)));
+  const stsc = box("stsc", concat(u32(0), u32(1), u32(1), u32(1), u32(1)));
+  const stcoPlaceholder = box("stco", concat(u32(0), u32(1), u32(0)));
+  const stbl = box("stbl", concat(stsd, stsz, stsc, stcoPlaceholder));
+  const senc = box("senc", concat(u32(0), u32(1), iv0));
+  const trak = box("trak", concat(stbl, senc));
+  const moov = box("moov", trak);
+  const mdatPayloadOffset = ftyp.length + moov.length + 8;
+
+  // Patch stco chunk 0 offset in moov before combining
+  const mp4 = concat(ftyp, moov, box("mdat", encryptedSample));
+  const stcoIdx = Buffer.from(mp4).indexOf("stco");
+  new DataView(mp4.buffer).setUint32(stcoIdx + 12, mdatPayloadOffset, false);
+
+  const decrypted = await decryptCencMp4InPlace(mp4, keyHex);
+  const decSample = decrypted.slice(mdatPayloadOffset, mdatPayloadOffset + samplePlain.length);
+  assert.equal(new TextDecoder().decode(decSample), "HELLO_CENC_AUDIO_SAMPLE_DATA_0123456789!");
+
+  const headText = Buffer.from(decrypted.slice(0, mdatPayloadOffset)).toString("latin1");
+  assert.equal(headText.includes("enca"), false);
+  assert.equal(headText.includes("sinf"), false);
+  assert.equal(headText.includes("senc"), false);
+  assert.equal(headText.includes("mp4a"), true);
+
+  const r200 = buildRangeResponse(decrypted, "audio/mp4");
+  assert.equal(r200.status, 200);
+  assert.equal(r200.headers.get("accept-ranges"), "bytes");
+
+  const r206 = buildRangeResponse(decrypted, "audio/mp4", "bytes=0-15");
+  assert.equal(r206.status, 206);
+  assert.equal(r206.headers.get("content-range"), `bytes 0-15/${decrypted.length}`);
+  assert.equal((await r206.arrayBuffer()).byteLength, 16);
+
+  const r416 = buildRangeResponse(decrypted, "audio/mp4", "bytes=999999-1000000");
+  assert.equal(r416.status, 416);
+});
+
+test("router & clients: short drama / audio stream / multi-type category & legado-e.json distribution", async () => {
+  const dramaVideoBytes = new TextEncoder().encode("FAKE_MP4_STREAM_BYTES");
+  const audioBytes = new TextEncoder().encode("FAKE_M4A_STREAM_BYTES");
+  const mockKV = { async get() { return null; }, async put() {} };
+  const env = { FQ_KV: mockKV };
+  let lastCategoryQuery = null;
+
+  const mockFetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/device_register")) {
+      return new Response(JSON.stringify({ device_id_str: "111222", install_id_str: "333444" }));
+    }
+    if (u.pathname.includes("/privilege/add")) {
+      return new Response(JSON.stringify({ code: 0 }));
+    }
+    if (u.pathname.includes("/crypt/registerkey")) {
+      return new Response(JSON.stringify({ code: 0, data: { key: "", keyver: 1 } }));
+    }
+    if (u.pathname.includes("/bookapi/search/tab/v")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        search_tabs: [{
+          tab_type: 11,
+          title: "短剧",
+          has_more: false,
+          data: [{
+            show_type: 369,
+            video_data: [{
+              series_id: "7712756416481610777",
+              vid: "7712759328511364120",
+              title: "再婚关系",
+              copyright: "片刻之间",
+              video_desc: "短剧简介",
+              cover: "https://p3-novel.byteimg.com/drama.jpg",
+              episode_cnt: 69,
+              score: "8.1",
+              sub_title: "都市日常·9492万热度",
+            }],
+          }],
+        }],
+      }));
+    }
+    if (u.pathname.includes("/bookapi/new_category/landing/v")) {
+      lastCategoryQuery = Object.fromEntries(u.searchParams.entries());
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          has_more: true,
+          offset: 1,
+          video_info: [{
+            series_id: "7712756416481610777",
+            vid: "7712759328511364120",
+            title: "再婚关系",
+            copyright: "片刻之间",
+            video_desc: "短剧分类测试",
+            cover: "https://p3-novel.byteimg.com/drama.jpg",
+            episode_cnt: 69,
+            score: "8.1",
+          }],
+        },
+      }));
+    }
+    if (u.pathname.includes("/reader/audio/playinfo/")) {
+      const tid = u.searchParams.get("tone_id");
+      if (tid === "0") {
+        return new Response(JSON.stringify({ code: 101019, message: "NO_THIS_TONE", data: [] }));
+      }
+      return new Response(JSON.stringify({
+        code: 0,
+        data: [{
+          item_id: "10001",
+          vid: "v_audio_1",
+          main_url: "https://v3-novelapp.fqnovelvod.com/mock-audio.m4a",
+          is_encrypt: false,
+        }],
+      }));
+    }
+    if (u.pathname.includes("/bookapi/audio/toneinfo/")) {
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { tts_tones: [{ id: 97, title: "升级版", tone_gender: 0 }] },
+      }));
+    }
+    if (u.hostname === "v3-novelapp.fqnovelvod.com") {
+      return new Response(audioBytes, { status: 200, headers: { "Content-Type": "audio/mp4" } });
+    }
+    if (u.pathname.includes("/detail")) {
+      return new Response('"vid_list":["v1_mockToken1234567"]');
+    }
+    if (u.pathname.includes("/fallback-play-info")) {
+      return new Response(JSON.stringify({ main_url: "https://v26-hgweb.qznovelvod.com/ep0.mp4" }));
+    }
+    if (u.hostname === "v26-hgweb.qznovelvod.com") {
+      return new Response(dramaVideoBytes, { status: 200, headers: { "Content-Type": "video/mp4" } });
+    }
+    return new Response("not found", { status: 404 });
+  };
+  const opts = { fetch: mockFetch };
+
+  // 1. Search with type=drama -> tab_type=11 + video_data normalized
+  const sDrama = await handleRequest(new Request("https://fq.example.com/api/search?query=重生&type=drama"), env, opts);
+  const sDramaJson = await sDrama.json();
+  assert.equal(sDramaJson.data.tab_type, 11);
+  assert.equal(sDramaJson.data.books[0].book_id, "7712756416481610777");
+  assert.equal(sDramaJson.data.books[0].media_type, "drama");
+  assert.equal(sDramaJson.data.books[0].episode_cnt, 69);
+
+  // 2. Category books with type=drama -> genre_type=130 + video_info normalized
+  const cDrama = await handleRequest(new Request("https://fq.example.com/api/category/books?category_id=261&type=drama"), env, opts);
+  const cDramaJson = await cDrama.json();
+  assert.equal(lastCategoryQuery.genre_type, "130");
+  assert.equal(cDramaJson.data.type, "drama");
+  assert.equal(cDramaJson.data.genre_type, "130");
+  assert.equal(cDramaJson.data.books[0].media_type, "drama");
+
+  // 3. Audio playinfo fallback tone + stream proxy
+  const aPlay = await handleRequest(new Request("https://fq.example.com/api/audio/playinfo?item_id=10001&book_id=7143"), env, opts);
+  const aPlayJson = await aPlay.json();
+  assert.equal(aPlayJson.data[0].tone_id, "97");
+  assert.ok(aPlayJson.data[0].stream_url.includes("/api/audio/stream?"));
+
+  const aStream = await handleRequest(new Request("https://fq.example.com/api/audio/stream?item_id=10001&book_id=7143", { headers: { Range: "bytes=0-3" } }), env, opts);
+  assert.equal(aStream.status, 206);
+  assert.equal(await aStream.text(), "FAKE");
+
+  // 4. Short drama stream public fallback (ep0)
+  const vStream = await handleRequest(new Request("https://fq.example.com/api/video/stream?item_id=7712759328511364120&series_id=7712756416481610777&index=0"), env, opts);
+  assert.equal(vStream.status, 200);
+  assert.equal(await vStream.text(), "FAKE_MP4_STREAM_BYTES");
+
+  // 5. legado-e.json distribution (4 specialized sources + valid JS blocks)
+  const eRes = await handleRequest(new Request("https://sigma.example.org/api/legado-e.json?api_key=sig-key"), env, opts);
+  assert.equal(eRes.status, 200);
+  const eArr = await eRes.json();
+  assert.equal(eArr.length, 4);
+  assert.deepEqual(eArr.map((s) => s.bookSourceType), [0, 2, 1, 4]);
+  assert.equal(new Set(eArr.map((s) => s.bookSourceUrl)).size, 4);
+  for (const src of eArr) {
+    assert.ok(src.bookSourceUrl.startsWith("https://sigma.example.org#"));
+    assert.equal(JSON.parse(src.header)["X-API-Key"], "sig-key");
+    if (src.exploreUrl?.startsWith("@js:")) {
+      new vm.Script(src.exploreUrl.slice(4));
+    }
+    for (const rule of [src.ruleToc?.chapterList, src.ruleContent?.content]) {
+      const m = /^<js>([\s\S]*)<\/js>$/.exec(String(rule || "").trim());
+      if (m) new vm.Script(m[1]);
+    }
+    if (src.loginUrl) new vm.Script(src.loginUrl);
+  }
 });

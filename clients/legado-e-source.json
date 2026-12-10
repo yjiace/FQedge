@@ -1,0 +1,251 @@
+[
+  {
+    "bookSourceComment": "\n专为 Luoyacheng/legado-E（阅读 Sigma）打造的「番茄小说 · 文本」书源（EdgeOne 转发，默认 App 端并兼容 Web 端）。\n1. 支持小说/出版分类与榜单、搜索与正文解密，保留全部 App 端真实筛选参数（性别/分类/状态/字数/排序）。\n2. 配套同组书源「番茄漫画」「番茄听书」「番茄短剧」分别对应 legado-E 的 图片(2)/音频(1)/视频(4) 类型，一次导入即可全品类使用。\n3. 右上角「登录」按钮可检测 EdgeOne 状态、刷新虚拟设备、清除分类缓存。",
+    "bookSourceGroup": "番茄EdgeOne-E",
+    "bookSourceName": "番茄小说 · 文本 (EdgeOne-E)",
+    "bookSourceType": 0,
+    "bookSourceUrl": "https://fq.smallyoung.cn#e-novel",
+    "customButton": false,
+    "customOrder": 0,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "@js:\nvar EDGE_BASE = \"https://fq.smallyoung.cn\";\nvar BOOKS_BASE = EDGE_BASE + \"/api/category/books?source=app&limit=30\";\nvar PAGE_PARAM = \"&page={\" + \"{page}\" + \"}\";\nvar FILTER_PARAM = \"{\" + \"{(function(){var st={'全部':'all','已完结':'0','连载中':'1','今日更新':'3'},wc={'不限':'all','30万以内':'lt30','30万以上':'gt30','50万以上':'gt50','100万以上':'gt100','200万以上':'gt200','300万以上':'gt300'},so={'综合':'default','热门':'hot','最新':'new','评分':'score'},a='',b='',c='';try{a=String(infoMap['状态']||'');b=String(infoMap['字数']||'');c=String(infoMap['排序']||'');}catch(e){}var r='';if(st[a]!=null)r+='&status='+st[a];if(wc[b]!=null)r+='&word_count='+wc[b];if(so[c]!=null)r+='&sort='+so[c];return r})()\" + \"}\" + \"}\";\nvar genderSel = \"\", catSel = \"\";\ntry { var cg = cache.get(\"fqe_novel_gender\"); if (cg) genderSel = String(cg); } catch (e) {}\ntry { var cc = cache.get(\"fqe_novel_cat\"); if (cc) catSel = String(cc); } catch (e) {}\nif (!genderSel) { try { genderSel = String(infoMap[\"性别\"] || \"\"); } catch (e) {} }\nif (!catSel) { try { catSel = String(infoMap[\"分类\"] || \"\"); } catch (e) {} }\nif (!genderSel || genderSel === \"undefined\" || genderSel === \"null\") genderSel = \"全部\";\nif (!catSel || catSel === \"undefined\" || catSel === \"null\") catSel = \"全部\";\nfunction btn(title, url, pct, wrap) {\n  var o = { title: title, url: url, style: { layout_flexGrow: 1, layout_flexBasisPercent: pct } };\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction sel(title, chars, action, wrap, defVal) {\n  var o = { title: title, type: \"select\", chars: chars, default: defVal || chars[0], style: { layout_flexGrow: 1, layout_flexBasisPercent: 0.45 } };\n  if (action) o.action = action;\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction getCats(gender) {\n  var key = \"fqe_cats_v1_\" + gender;\n  try { var c = cache.get(key); if (c) return JSON.parse(c); } catch (e) {}\n  var out = [];\n  try {\n    var json = JSON.parse(java.ajax(EDGE_BASE + \"/api/category/list?source=app&gender=\" + gender));\n    var list = (json && json.data && json.data.categories) ? json.data.categories : [];\n    var seen = {};\n    for (var i = 0; i < list.length; i++) {\n      var it = list[i];\n      if (it && it.category_id && it.name && !seen[it.category_id]) {\n        seen[it.category_id] = 1;\n        out.push({ id: String(it.category_id), name: String(it.name), label: String(it.label || \"主分类\") });\n      }\n    }\n    if (out.length > 0) cache.put(key, JSON.stringify(out), 86400);\n  } catch (e) {}\n  return out;\n}\nfunction section(gender, typeName) {\n  var arr = [], cats = getCats(gender);\n  if (cats.length === 0) { arr.push(btn(\"分类加载失败，请刷新发现\", \"\", 1, false)); return arr; }\n  for (var i = 0; i < cats.length; i++) {\n    if (catSel !== \"全部\" && cats[i].label !== catSel) continue;\n    arr.push(btn(cats[i].name, BOOKS_BASE + \"&type=\" + typeName + \"&category_id=\" + cats[i].id + \"&gender=\" + gender + FILTER_PARAM + PAGE_PARAM, 0.25, false));\n  }\n  return arr;\n}\nvar REFRESH_ACTION = \"(function(){var g='',c='';try{g=String(infoMap['性别']||'');}catch(e){}try{c=String(infoMap['分类']||'');}catch(e){}try{if(g&&g!=='undefined'&&g!=='null')cache.put('fqe_novel_gender',g);if(c&&c!=='undefined'&&c!=='null')cache.put('fqe_novel_cat',c);}catch(e){}try{infoMap.save();}catch(e){}java.refreshExplore();})()\";\nvar filters = [\n  sel(\"性别\", [\"全部\", \"男\", \"女\", \"出版\"], REFRESH_ACTION, false, genderSel),\n  sel(\"分类\", [\"全部\", \"主题\", \"角色\", \"情节\", \"主分类\"], REFRESH_ACTION, false, catSel),\n  sel(\"状态\", [\"全部\", \"已完结\", \"连载中\", \"今日更新\"], null, true),\n  sel(\"字数\", [\"不限\", \"30万以内\", \"30万以上\", \"50万以上\", \"100万以上\", \"200万以上\", \"300万以上\"], null, false),\n  sel(\"排序\", [\"综合\", \"热门\", \"最新\", \"评分\"], null, true)\n];\nvar quick = [btn(\"🔥 热门搜索推荐\", EDGE_BASE + \"/api/search/landing\", 0.45, false)];\nvar body = [];\nif (genderSel === \"男\") body = body.concat(section(1, \"novel\"));\nelse if (genderSel === \"女\") body = body.concat(section(0, \"novel\"));\nelse if (genderSel === \"出版\") body = body.concat(section(2, \"publish\"));\nelse body = body.concat(section(1, \"novel\"), section(0, \"novel\"));\nif (body.length === 0) body.push(btn(\"当前筛选下没有分类\", \"\", 1, true));\nelse body[0].style.layout_wrapBefore = true;\nJSON.stringify(filters.concat(quick, body));",
+    "header": "{\n\t\"User-Agent\": \"Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\",\n\t\"X-API-Key\": \"\"\n}",
+    "lastUpdateTime": 1796870400000,
+    "loginUi": "[\n  {\"name\":\"检测服务健康状态\",\"type\":\"button\",\"action\":\"checkHealth()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"刷新后端虚拟设备\",\"type\":\"button\",\"action\":\"refreshDevice()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"清除分类缓存\",\"type\":\"button\",\"action\":\"clearCatCache()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}}\n]",
+    "loginUrl": "var EDGE_BASE = 'https://fq.smallyoung.cn';\nfunction login() { checkHealth(); }\nfunction checkHealth() {\n  try {\n    var raw = java.ajax(EDGE_BASE + '/api/health');\n    var j = JSON.parse(raw);\n    if (j && j.code === 0 && j.data) {\n      var dev = j.data.device || {};\n      java.longToast('服务正常\\n设备: ' + (dev.device_id_masked || '未初始化') + '\\n机型: ' + (dev.device_type || '-') + '\\nKV缓存: ' + (dev.kv_enabled ? '已启用' : '内存模式'));\n    } else {\n      java.longToast('健康检查异常: ' + (j && j.message ? j.message : raw));\n    }\n  } catch (e) { java.longToast('请求失败: ' + e); }\n}\nfunction refreshDevice() {\n  try {\n    var opt = JSON.stringify({ method: 'POST' });\n    var raw = java.ajax(EDGE_BASE + '/api/device/refresh,' + opt);\n    var j = JSON.parse(raw);\n    if (j && j.code === 0 && j.data) {\n      java.longToast('设备刷新成功\\n新设备ID: ' + (j.data.device_id || '-') + '\\n机型: ' + (j.data.device_type || '-'));\n    } else { java.longToast('刷新失败: ' + (j && j.message ? j.message : raw)); }\n  } catch (e) { java.longToast('刷新请求失败: ' + e); }\n}\nfunction clearCatCache() {\n  try {\n    ['0','1','2'].forEach(function(g){ cache.delete('fqe_cats_v1_' + g); });\n    cache.delete('fqe_novel_gender'); cache.delete('fqe_novel_cat');\n    java.refreshExplore(); java.toast('分类缓存已清除');\n  } catch (e) { java.toast('清除失败: ' + e); }\n}",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "$.author",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "init": "$.data",
+      "intro": "@js:\nvar lines = [];\nvar ut = java.getString('$.update_time'); if (ut) lines.push('🔖 更新时间：' + ut);\nvar cc = Number(java.getString('$.chapter_count') || 0); if (cc > 0) lines.push('📑 章节总数：' + cc + ' 章');\nvar rc = Number(java.getString('$.read_count') || 0); if (rc > 0) lines.push('📖 在读人数：' + (rc >= 10000 ? (rc / 10000).toFixed(2) + '万' : String(rc)));\nvar roles = java.getString('$.roles[*]'); if (roles) lines.push('👤 主要角色：' + String(roles).replace(/\\n+/g, '、'));\nvar summary = java.getString('$.summary'); if (summary) lines.push('🏷️ 简介：\\n' + summary);\nlines.join('\\n');",
+      "kind": "@js:\nvar tags = [];\nString(java.getString('$.categories[*]') || '').split('\\n').forEach(function(c){ if(c.trim()) tags.push(c.trim()); });\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "@js:\nvar t = String(java.getString('$.last_chapter_title') || '').trim();\nvar u = String(java.getString('$.update_time') || '').trim();\n[t, u ? u.slice(0, 10) : ''].filter(Boolean).join(' · ');",
+      "name": "$.title",
+      "tocUrl": "https://fq.smallyoung.cn/api/book/catalog?book_id={{$.book_id}}",
+      "wordCount": "$.word_number"
+    },
+    "ruleContent": {
+      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取章节内容失败');\nvar d = json.data;\nif (d.content_type === 'comic' && d.comic && Array.isArray(d.comic.images)) {\n  d.comic.images.map(function(img) { return '<img src=\"' + (img.decrypted_url || img.url) + '\">'; }).join('\\n');\n} else if (typeof d.content === 'string' && /<img\\b/i.test(d.content)) {\n  d.content;\n} else {\n  d.text || d.content || '';\n}\n</js>",
+      "replaceRegex": "##收听有声版"
+    },
+    "ruleExplore": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]||$.data[*].books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "intro": "$.summary||$.desc##\\n",
+      "kind": "@js:\nvar tags = [];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "@js:\nvar t = String(java.getString('$.last_chapter_title') || '').trim();\nvar u = String(java.getString('$.update_time') || '').trim();\n[t, u ? u.slice(0, 10) : ''].filter(Boolean).join(' · ');",
+      "name": "$.title",
+      "wordCount": "$.word_count"
+    },
+    "ruleSearch": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.cover_url",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = [];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "@js:\nvar t = String(java.getString('$.last_chapter_title') || '').trim();\nvar u = String(java.getString('$.update_time') || '').trim();\n[t, u ? u.slice(0, 10) : ''].filter(Boolean).join(' · ');",
+      "name": "$.title",
+      "wordCount": "$.word_count"
+    },
+    "ruleToc": {
+      "chapterList": "<js>\nvar EDGE_BASE = 'https://fq.smallyoung.cn';\nvar variable = { volume: { status: false, mode: 1, spacer: ' | ', emptyVolumeName: { action: false, replace: '第一卷：默认' }, onlyOneShow: false } };\ntry {\n  var rawVar = (book.getVariable('custom') != '' && book.getVariable('custom') != null) ? book.getVariable('custom') : source.getVariable();\n  if (rawVar) { var parsed = JSON.parse(rawVar); if (parsed && parsed.volume) variable = parsed; }\n} catch (e) {}\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取目录失败');\nvar data = json.data;\nvar volumes = Array.isArray(data.volume_list) ? data.volume_list : [];\nvar chapters = [];\nvar showVol = variable.volume && variable.volume.status === true;\nvar volMode = variable.volume ? variable.volume.mode : 1;\nvar onlyOneShow = variable.volume && variable.volume.onlyOneShow;\nvar spacer = (variable.volume && variable.volume.spacer) || ' | ';\nvar emptyRule = variable.volume && variable.volume.emptyVolumeName;\nfunction resolveVolName(name) {\n  var v = name || '';\n  if (v === '' && emptyRule && emptyRule.action === 'replace' && emptyRule.replace) return String(emptyRule.replace);\n  return v;\n}\nif (volumes.length > 0) {\n  for (var i = 0; i < volumes.length; i++) {\n    var vol = volumes[i];\n    var volTitle = resolveVolName(vol.title);\n    var list = Array.isArray(vol.chapter_list) ? vol.chapter_list : [];\n    if (showVol && volMode === 1 && (volumes.length !== 1 || onlyOneShow) && volTitle) {\n      chapters.push({ title: volTitle, isVolume: true, url: '' });\n    }\n    for (var j = 0; j < list.length; j++) {\n      var c = list[j];\n      var title = String(c.title || '');\n      if (showVol && volMode === 2 && volTitle && (volumes.length !== 1 || onlyOneShow)) title = volTitle + spacer + title;\n      var infoParts = [];\n      if (c.update_time) infoParts.push(c.update_time);\n      if (c.char_count > 0) infoParts.push(c.char_count + '字');\n      chapters.push({ title: title, url: EDGE_BASE + '/api/chapter/content?item_id=' + c.item_id + '&format=both', updateTime: infoParts.join(' · '), isVolume: false });\n    }\n  }\n} else if (Array.isArray(data.chapter_list)) {\n  data.chapter_list.forEach(function(ch) {\n    chapters.push({ title: String(ch.title || ''), url: EDGE_BASE + '/api/chapter/content?item_id=' + ch.item_id + '&format=both', updateTime: ch.update_time || '', isVolume: false });\n  });\n}\nchapters\n</js>",
+      "chapterName": "title",
+      "chapterUrl": "url",
+      "isVolume": "isVolume",
+      "updateTime": "updateTime"
+    },
+    "searchUrl": "https://fq.smallyoung.cn/api/search?query={{key}}&page={{page}}&type=novel",
+    "weight": 100
+  },
+  {
+    "bookSourceComment": "\n专为 Luoyacheng/legado-E（阅读 Sigma）打造的「番茄漫画 · 图片」书源（bookSourceType = 2 图片模式）。\n自动解密番茄加密漫画图并启用 FULL 全屏条漫排版，可通过搜索与分类发现浏览全部番茄漫画。",
+    "bookSourceGroup": "番茄EdgeOne-E",
+    "bookSourceName": "番茄漫画 · 图片 (EdgeOne-E)",
+    "bookSourceType": 2,
+    "bookSourceUrl": "https://fq.smallyoung.cn#e-comic",
+    "customButton": false,
+    "customOrder": 1,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "@js:\nvar EDGE_BASE = \"https://fq.smallyoung.cn\";\nvar BOOKS_BASE = EDGE_BASE + \"/api/category/books?source=app&type=comic&limit=30\";\nvar PAGE_PARAM = \"&page={\" + \"{page}\" + \"}\";\nvar FILTER_PARAM = \"{\" + \"{(function(){var st={'全部':'all','已完结':'0','连载中':'1','今日更新':'3'},so={'综合':'default','热门':'hot','最新':'new','评分':'score'},a='',c='';try{a=String(infoMap['状态']||'');c=String(infoMap['排序']||'');}catch(e){}var r='';if(st[a]!=null)r+='&status='+st[a];if(so[c]!=null)r+='&sort='+so[c];return r})()\" + \"}\" + \"}\";\nvar genderSel = \"\", catSel = \"\";\ntry { var cg = cache.get(\"fqe_comic_gender\"); if (cg) genderSel = String(cg); } catch (e) {}\ntry { var cc = cache.get(\"fqe_comic_cat\"); if (cc) catSel = String(cc); } catch (e) {}\nif (!genderSel || genderSel === \"undefined\" || genderSel === \"null\") genderSel = \"全部\";\nif (!catSel || catSel === \"undefined\" || catSel === \"null\") catSel = \"全部\";\nfunction btn(title, url, pct, wrap) {\n  var o = { title: title, url: url, style: { layout_flexGrow: 1, layout_flexBasisPercent: pct } };\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction sel(title, chars, action, wrap, defVal) {\n  var o = { title: title, type: \"select\", chars: chars, default: defVal || chars[0], style: { layout_flexGrow: 1, layout_flexBasisPercent: 0.45 } };\n  if (action) o.action = action;\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction getCats(gender) {\n  var key = \"fqe_cats_v1_\" + gender;\n  try { var c = cache.get(key); if (c) return JSON.parse(c); } catch (e) {}\n  var out = [];\n  try {\n    var json = JSON.parse(java.ajax(EDGE_BASE + \"/api/category/list?source=app&gender=\" + gender));\n    var list = (json && json.data && json.data.categories) ? json.data.categories : [];\n    var seen = {};\n    for (var i = 0; i < list.length; i++) {\n      var it = list[i];\n      if (it && it.category_id && it.name && !seen[it.category_id]) {\n        seen[it.category_id] = 1;\n        out.push({ id: String(it.category_id), name: String(it.name), label: String(it.label || \"主分类\") });\n      }\n    }\n    if (out.length > 0) cache.put(key, JSON.stringify(out), 86400);\n  } catch (e) {}\n  return out;\n}\nfunction section(gender) {\n  var arr = [], cats = getCats(gender);\n  if (cats.length === 0) { arr.push(btn(\"分类加载失败，请刷新发现\", \"\", 1, false)); return arr; }\n  for (var i = 0; i < cats.length; i++) {\n    if (catSel !== \"全部\" && cats[i].label !== catSel) continue;\n    arr.push(btn(cats[i].name, BOOKS_BASE + \"&category_id=\" + cats[i].id + \"&gender=\" + gender + FILTER_PARAM + PAGE_PARAM, 0.25, false));\n  }\n  return arr;\n}\nvar REFRESH_ACTION = \"(function(){var g='',c='';try{g=String(infoMap['性别']||'');}catch(e){}try{c=String(infoMap['分类']||'');}catch(e){}try{if(g&&g!=='undefined'&&g!=='null')cache.put('fqe_comic_gender',g);if(c&&c!=='undefined'&&c!=='null')cache.put('fqe_comic_cat',c);}catch(e){}try{infoMap.save();}catch(e){}java.refreshExplore();})()\";\nvar filters = [\n  sel(\"性别\", [\"全部\", \"男\", \"女\"], REFRESH_ACTION, false, genderSel),\n  sel(\"分类\", [\"全部\", \"主题\", \"角色\", \"情节\", \"主分类\"], REFRESH_ACTION, false, catSel),\n  sel(\"状态\", [\"全部\", \"已完结\", \"连载中\", \"今日更新\"], null, true),\n  sel(\"排序\", [\"综合\", \"热门\", \"最新\", \"评分\"], null, false)\n];\nvar body = [];\nif (genderSel === \"男\") body = body.concat(section(1));\nelse if (genderSel === \"女\") body = body.concat(section(0));\nelse body = body.concat(section(1), section(0));\nif (body.length === 0) body.push(btn(\"当前筛选下没有分类\", \"\", 1, true));\nelse body[0].style.layout_wrapBefore = true;\nJSON.stringify(filters.concat(body));",
+    "header": "{\n\t\"User-Agent\": \"Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\",\n\t\"X-API-Key\": \"\"\n}",
+    "lastUpdateTime": 1796870400000,
+    "loginUi": "[\n  {\"name\":\"检测服务健康状态\",\"type\":\"button\",\"action\":\"checkHealth()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"刷新后端虚拟设备\",\"type\":\"button\",\"action\":\"refreshDevice()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"清除分类缓存\",\"type\":\"button\",\"action\":\"clearCatCache()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}}\n]",
+    "loginUrl": "var EDGE_BASE = 'https://fq.smallyoung.cn';\nfunction login() { checkHealth(); }\nfunction checkHealth() {\n  try {\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/health'));\n    if (j && j.code === 0) java.longToast('服务正常: ' + (j.data.device && j.data.device.device_id_masked || 'OK'));\n  } catch (e) { java.longToast('请求失败: ' + e); }\n}\nfunction refreshDevice() {\n  try {\n    var opt = JSON.stringify({ method: 'POST' });\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/device/refresh,' + opt));\n    java.longToast(j && j.code === 0 ? '设备刷新成功' : '刷新失败');\n  } catch (e) { java.longToast('刷新请求失败: ' + e); }\n}\nfunction clearCatCache() {\n  cache.delete('fqe_cats_v1_0'); cache.delete('fqe_cats_v1_1');\n  cache.delete('fqe_comic_gender'); cache.delete('fqe_comic_cat');\n  java.refreshExplore(); java.toast('分类缓存已清除');\n}",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "$.author",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "init": "$.data",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = ['漫画'];\nString(java.getString('$.categories[*]') || '').split('\\n').forEach(function(c){ if(c.trim()) tags.push(c.trim()); });\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title",
+      "tocUrl": "https://fq.smallyoung.cn/api/book/catalog?book_id={{$.book_id}}"
+    },
+    "ruleContent": {
+      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取漫画章节失败');\nvar d = json.data;\nif (d.comic && Array.isArray(d.comic.images)) {\n  d.comic.images.map(function(img) { return '<img src=\"' + (img.decrypted_url || img.url) + '\">'; }).join('\\n');\n} else if (typeof d.content === 'string') {\n  d.content;\n} else {\n  '';\n}\n</js>",
+      "imageStyle": "FULL"
+    },
+    "ruleExplore": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]||$.data[*].books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "intro": "$.summary||$.desc##\\n",
+      "kind": "@js:\nvar tags = ['漫画'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title"
+    },
+    "ruleSearch": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.cover_url",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = ['漫画'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title"
+    },
+    "ruleToc": {
+      "chapterList": "<js>\nvar EDGE_BASE = 'https://fq.smallyoung.cn';\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取漫画目录失败');\nvar list = Array.isArray(json.data.chapter_list) ? json.data.chapter_list : [];\nlist.map(function(c) {\n  return {\n    title: String(c.title || ''),\n    url: EDGE_BASE + '/api/chapter/content?item_id=' + c.item_id + '&format=both',\n    updateTime: c.update_time || '',\n    isVolume: false\n  };\n});\n</js>",
+      "chapterName": "title",
+      "chapterUrl": "url",
+      "isVolume": "isVolume",
+      "updateTime": "updateTime"
+    },
+    "searchUrl": "https://fq.smallyoung.cn/api/search?query={{key}}&page={{page}}&type=comic",
+    "weight": 90
+  },
+  {
+    "bookSourceComment": "\n专为 Luoyacheng/legado-E（阅读 Sigma）打造的「番茄听书 · 音频」书源（bookSourceType = 1 音频模式）。\n1. 支持番茄有声书（真人播讲与 AI 音色）发现与搜索。\n2. EdgeOne /api/audio/stream 自动完成 SpadeA 密钥派生与 CENC AES-128-CTR 原地解密，直接输出标准可寻址 .m4a 音频流（支持 ExoPlayer 进度拖拽与倍速）。\n3. 可在书源变量或书籍变量中填写 {\"tone_id\":\"97\"} 指定 AI 听书音色（默认 tone_id=0，自动适配真人有声书与多音色书籍）。",
+    "bookSourceGroup": "番茄EdgeOne-E",
+    "bookSourceName": "番茄听书 · 音频 (EdgeOne-E)",
+    "bookSourceType": 1,
+    "bookSourceUrl": "https://fq.smallyoung.cn#e-audio",
+    "customButton": false,
+    "customOrder": 2,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "@js:\nvar EDGE_BASE = \"https://fq.smallyoung.cn\";\nvar BOOKS_BASE = EDGE_BASE + \"/api/category/books?source=app&type=audio&gender=2&limit=30\";\nvar PAGE_PARAM = \"&page={\" + \"{page}\" + \"}\";\nvar FILTER_PARAM = \"{\" + \"{(function(){var st={'全部':'all','已完结':'0','连载中':'1','今日更新':'3'},so={'综合':'default','热门':'hot','最新':'new','评分':'score'},a='',c='';try{a=String(infoMap['状态']||'');c=String(infoMap['排序']||'');}catch(e){}var r='';if(st[a]!=null)r+='&status='+st[a];if(so[c]!=null)r+='&sort='+so[c];return r})()\" + \"}\" + \"}\";\nvar catSel = \"\";\ntry { var cc = cache.get(\"fqe_audio_cat\"); if (cc) catSel = String(cc); } catch (e) {}\nif (!catSel || catSel === \"undefined\" || catSel === \"null\") catSel = \"全部\";\nfunction btn(title, url, pct, wrap) {\n  var o = { title: title, url: url, style: { layout_flexGrow: 1, layout_flexBasisPercent: pct } };\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction sel(title, chars, action, wrap, defVal) {\n  var o = { title: title, type: \"select\", chars: chars, default: defVal || chars[0], style: { layout_flexGrow: 1, layout_flexBasisPercent: 0.45 } };\n  if (action) o.action = action;\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction getCats() {\n  var key = \"fqe_cats_v1_1\";\n  try { var c = cache.get(key); if (c) return JSON.parse(c); } catch (e) {}\n  var out = [];\n  try {\n    var json = JSON.parse(java.ajax(EDGE_BASE + \"/api/category/list?source=app&gender=1\"));\n    var list = (json && json.data && json.data.categories) ? json.data.categories : [];\n    var seen = {};\n    for (var i = 0; i < list.length; i++) {\n      var it = list[i];\n      if (it && it.category_id && it.name && !seen[it.category_id]) {\n        seen[it.category_id] = 1;\n        out.push({ id: String(it.category_id), name: String(it.name), label: String(it.label || \"主分类\") });\n      }\n    }\n    if (out.length > 0) cache.put(key, JSON.stringify(out), 86400);\n  } catch (e) {}\n  return out;\n}\nvar REFRESH_ACTION = \"(function(){var c='';try{c=String(infoMap['分类']||'');}catch(e){}try{if(c&&c!=='undefined'&&c!=='null')cache.put('fqe_audio_cat',c);}catch(e){}try{infoMap.save();}catch(e){}java.refreshExplore();})()\";\nvar filters = [\n  sel(\"分类\", [\"全部\", \"主题\", \"角色\", \"情节\", \"主分类\"], REFRESH_ACTION, false, catSel),\n  sel(\"状态\", [\"全部\", \"已完结\", \"连载中\", \"今日更新\"], null, false),\n  sel(\"排序\", [\"综合\", \"热门\", \"最新\", \"评分\"], null, true)\n];\nvar body = [];\nvar cats = getCats();\nfor (var i = 0; i < cats.length; i++) {\n  if (catSel !== \"全部\" && cats[i].label !== catSel) continue;\n  body.push(btn(cats[i].name, BOOKS_BASE + \"&category_id=\" + cats[i].id + FILTER_PARAM + PAGE_PARAM, 0.25, false));\n}\nif (body.length === 0) body.push(btn(\"当前筛选下没有分类\", \"\", 1, true));\nelse body[0].style.layout_wrapBefore = true;\nJSON.stringify(filters.concat(body));",
+    "header": "{\n\t\"User-Agent\": \"Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\",\n\t\"X-API-Key\": \"\"\n}",
+    "lastUpdateTime": 1796870400000,
+    "loginUi": "[\n  {\"name\":\"检测服务健康状态\",\"type\":\"button\",\"action\":\"checkHealth()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"刷新后端虚拟设备\",\"type\":\"button\",\"action\":\"refreshDevice()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"清除分类缓存\",\"type\":\"button\",\"action\":\"clearCatCache()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}}\n]",
+    "loginUrl": "var EDGE_BASE = 'https://fq.smallyoung.cn';\nfunction login() { checkHealth(); }\nfunction checkHealth() {\n  try {\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/health'));\n    if (j && j.code === 0) java.longToast('服务正常: ' + (j.data.device && j.data.device.device_id_masked || 'OK'));\n  } catch (e) { java.longToast('请求失败: ' + e); }\n}\nfunction refreshDevice() {\n  try {\n    var opt = JSON.stringify({ method: 'POST' });\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/device/refresh,' + opt));\n    java.longToast(j && j.code === 0 ? '设备刷新成功' : '刷新失败');\n  } catch (e) { java.longToast('刷新请求失败: ' + e); }\n}\nfunction clearCatCache() {\n  cache.delete('fqe_cats_v1_1'); cache.delete('fqe_audio_cat');\n  java.refreshExplore(); java.toast('分类缓存已清除');\n}",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "$.author",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "init": "$.data",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = ['听书'];\nString(java.getString('$.categories[*]') || '').split('\\n').forEach(function(c){ if(c.trim()) tags.push(c.trim()); });\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title",
+      "tocUrl": "https://fq.smallyoung.cn/api/book/catalog?book_id={{$.book_id}}"
+    },
+    "ruleContent": {
+      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data || !json.data.length) {\n  throw new Error(json.message || '获取音频播放地址失败');\n}\nvar entry = json.data[0];\nvar playUrl = entry.stream_url || (entry.urls && entry.urls[0]) || '';\nif (!playUrl) throw new Error('未找到可用音频流');\nplayUrl;\n</js>"
+    },
+    "ruleExplore": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]||$.data[*].books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "intro": "$.summary||$.desc##\\n",
+      "kind": "@js:\nvar tags = ['听书'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sub = String(java.getString('$.sub_info') || '').trim(); if (sub) tags.push(sub);\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title"
+    },
+    "ruleSearch": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.cover_url",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = ['听书'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title"
+    },
+    "ruleToc": {
+      "chapterList": "<js>\nvar EDGE_BASE = 'https://fq.smallyoung.cn';\nvar toneId = '0';\ntry {\n  var rawVar = (book.getVariable('custom') != '' && book.getVariable('custom') != null) ? book.getVariable('custom') : source.getVariable();\n  if (rawVar) { var v = JSON.parse(rawVar); if (v && v.tone_id != null) toneId = String(v.tone_id); }\n} catch (e) {}\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取有声目录失败');\nvar data = json.data;\nvar bookId = String(data.book_id || '');\nvar list = Array.isArray(data.chapter_list) ? data.chapter_list : [];\nlist.map(function(c) {\n  return {\n    title: String(c.title || ''),\n    url: EDGE_BASE + '/api/audio/playinfo?item_id=' + c.item_id + '&book_id=' + bookId + '&tone_id=' + encodeURIComponent(toneId),\n    updateTime: c.update_time || '',\n    isVolume: false\n  };\n});\n</js>",
+      "chapterName": "title",
+      "chapterUrl": "url",
+      "isVolume": "isVolume",
+      "updateTime": "updateTime"
+    },
+    "searchUrl": "https://fq.smallyoung.cn/api/search?query={{key}}&page={{page}}&type=audio",
+    "weight": 80
+  },
+  {
+    "bookSourceComment": "\n专为 Luoyacheng/legado-E（阅读 Sigma）打造的「番茄短剧 · 视频」书源（bookSourceType = 4 视频模式）。\n1. 支持番茄短剧发现、短剧搜索与漫剧搜索。\n2. EdgeOne /api/video/playinfo 与 /api/video/stream 自动完成红果协议匿名签名、前 3 集公开直链优先以及全集 CENC AES-128-CTR 透明解密，直接在 legado-E 视频播放器内流畅播放与拖动进度。\n3. 可在书源变量或书籍变量中设置 {\"quality\":\"720p\"} 切换清晰度（支持 360p / 480p / 540p / 720p / 1080p，默认前3集直链、第4集起540p极速解密流）。",
+    "bookSourceGroup": "番茄EdgeOne-E",
+    "bookSourceName": "番茄短剧 · 视频 (EdgeOne-E)",
+    "bookSourceType": 4,
+    "bookSourceUrl": "https://fq.smallyoung.cn#e-video",
+    "customButton": false,
+    "customOrder": 3,
+    "enabled": true,
+    "enabledCookieJar": true,
+    "enabledExplore": true,
+    "eventListener": false,
+    "exploreUrl": "@js:\nvar EDGE_BASE = \"https://fq.smallyoung.cn\";\nvar BOOKS_BASE = EDGE_BASE + \"/api/category/books?source=app&type=drama&limit=30\";\nvar PAGE_PARAM = \"&page={\" + \"{page}\" + \"}\";\nvar FILTER_PARAM = \"{\" + \"{(function(){var so={'综合':'default','热门':'hot','最新':'new','评分':'score'},c='';try{c=String(infoMap['排序']||'');}catch(e){}return so[c]!=null?('&sort='+so[c]):''})()\" + \"}\" + \"}\";\nvar genderSel = \"\", catSel = \"\";\ntry { var cg = cache.get(\"fqe_drama_gender\"); if (cg) genderSel = String(cg); } catch (e) {}\ntry { var cc = cache.get(\"fqe_drama_cat\"); if (cc) catSel = String(cc); } catch (e) {}\nif (!genderSel || genderSel === \"undefined\" || genderSel === \"null\") genderSel = \"全部\";\nif (!catSel || catSel === \"undefined\" || catSel === \"null\") catSel = \"全部\";\nfunction btn(title, url, pct, wrap) {\n  var o = { title: title, url: url, style: { layout_flexGrow: 1, layout_flexBasisPercent: pct } };\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction sel(title, chars, action, wrap, defVal) {\n  var o = { title: title, type: \"select\", chars: chars, default: defVal || chars[0], style: { layout_flexGrow: 1, layout_flexBasisPercent: 0.45 } };\n  if (action) o.action = action;\n  if (wrap) o.style.layout_wrapBefore = true;\n  return o;\n}\nfunction getCats(gender) {\n  var key = \"fqe_cats_v1_\" + gender;\n  try { var c = cache.get(key); if (c) return JSON.parse(c); } catch (e) {}\n  var out = [];\n  try {\n    var json = JSON.parse(java.ajax(EDGE_BASE + \"/api/category/list?source=app&gender=\" + gender));\n    var list = (json && json.data && json.data.categories) ? json.data.categories : [];\n    var seen = {};\n    for (var i = 0; i < list.length; i++) {\n      var it = list[i];\n      if (it && it.category_id && it.name && !seen[it.category_id]) {\n        seen[it.category_id] = 1;\n        out.push({ id: String(it.category_id), name: String(it.name), label: String(it.label || \"主分类\") });\n      }\n    }\n    if (out.length > 0) cache.put(key, JSON.stringify(out), 86400);\n  } catch (e) {}\n  return out;\n}\nfunction section(gender) {\n  var arr = [], cats = getCats(gender);\n  if (cats.length === 0) { arr.push(btn(\"分类加载失败，请刷新发现\", \"\", 1, false)); return arr; }\n  for (var i = 0; i < cats.length; i++) {\n    if (catSel !== \"全部\" && cats[i].label !== catSel) continue;\n    arr.push(btn(cats[i].name, BOOKS_BASE + \"&category_id=\" + cats[i].id + \"&gender=\" + gender + FILTER_PARAM + PAGE_PARAM, 0.25, false));\n  }\n  return arr;\n}\nvar REFRESH_ACTION = \"(function(){var g='',c='';try{g=String(infoMap['性别']||'');}catch(e){}try{c=String(infoMap['分类']||'');}catch(e){}try{if(g&&g!=='undefined'&&g!=='null')cache.put('fqe_drama_gender',g);if(c&&c!=='undefined'&&c!=='null')cache.put('fqe_drama_cat',c);}catch(e){}try{infoMap.save();}catch(e){}java.refreshExplore();})()\";\nvar filters = [\n  sel(\"性别\", [\"全部\", \"男\", \"女\"], REFRESH_ACTION, false, genderSel),\n  sel(\"分类\", [\"全部\", \"主题\", \"角色\", \"情节\", \"主分类\"], REFRESH_ACTION, false, catSel),\n  sel(\"排序\", [\"综合\", \"热门\", \"最新\", \"评分\"], null, true)\n];\nvar quick = [\n  btn(\"🎬 热门都市短剧\", BOOKS_BASE + \"&category_id=261&gender=1\" + FILTER_PARAM + PAGE_PARAM, 0.45, false),\n  btn(\"✨ 热门漫剧推荐\", EDGE_BASE + \"/api/search?query=%E9%87%8D%E7%94%9F&type=manju\" + PAGE_PARAM, 0.45, false)\n];\nvar body = [];\nif (genderSel === \"男\") body = body.concat(section(1));\nelse if (genderSel === \"女\") body = body.concat(section(0));\nelse body = body.concat(section(1), section(0));\nif (body.length === 0) body.push(btn(\"当前筛选下没有分类\", \"\", 1, true));\nelse body[0].style.layout_wrapBefore = true;\nJSON.stringify(filters.concat(quick, body));",
+    "header": "{\n\t\"User-Agent\": \"Mozilla/5.0 (Linux; Android 13; Pixel 6) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36\",\n\t\"X-API-Key\": \"\"\n}",
+    "lastUpdateTime": 1796870400000,
+    "loginUi": "[\n  {\"name\":\"检测服务健康状态\",\"type\":\"button\",\"action\":\"checkHealth()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"刷新后端虚拟设备\",\"type\":\"button\",\"action\":\"refreshDevice()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":0.48}},\n  {\"name\":\"清除分类缓存\",\"type\":\"button\",\"action\":\"clearCatCache()\",\"style\":{\"layout_flexGrow\":1,\"layout_flexBasisPercent\":1}}\n]",
+    "loginUrl": "var EDGE_BASE = 'https://fq.smallyoung.cn';\nfunction login() { checkHealth(); }\nfunction checkHealth() {\n  try {\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/health'));\n    if (j && j.code === 0) java.longToast('服务正常: ' + (j.data.device && j.data.device.device_id_masked || 'OK'));\n  } catch (e) { java.longToast('请求失败: ' + e); }\n}\nfunction refreshDevice() {\n  try {\n    var opt = JSON.stringify({ method: 'POST' });\n    var j = JSON.parse(java.ajax(EDGE_BASE + '/api/device/refresh,' + opt));\n    java.longToast(j && j.code === 0 ? '设备刷新成功' : '刷新失败');\n  } catch (e) { java.longToast('刷新请求失败: ' + e); }\n}\nfunction clearCatCache() {\n  cache.delete('fqe_cats_v1_0'); cache.delete('fqe_cats_v1_1');\n  cache.delete('fqe_drama_gender'); cache.delete('fqe_drama_cat');\n  java.refreshExplore(); java.toast('分类缓存已清除');\n}",
+    "respondTime": 180000,
+    "ruleBookInfo": {
+      "author": "$.author",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "init": "$.data",
+      "intro": "@js:\nvar lines = [];\nvar ep = Number(java.getString('$.episode_cnt') || java.getString('$.chapter_count') || 0); if (ep > 0) lines.push('🎬 集数：全' + ep + '集');\nvar ut = java.getString('$.update_time'); if (ut) lines.push('🔖 更新时间：' + ut);\nvar summary = java.getString('$.summary'); if (summary) lines.push('🏷️ 简介：\\n' + summary);\nlines.join('\\n');",
+      "kind": "@js:\nvar tags = ['短剧'];\nString(java.getString('$.categories[*]') || '').split('\\n').forEach(function(c){ if(c.trim()) tags.push(c.trim()); });\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
+      "lastChapter": "$.last_chapter_title",
+      "name": "$.title",
+      "tocUrl": "https://fq.smallyoung.cn/api/book/catalog?book_id={{$.book_id}}"
+    },
+    "ruleContent": {
+      "content": "<js>\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) {\n  throw new Error(json.message || '获取短剧视频地址失败');\n}\nvar d = json.data;\nvar playUrl = d.stream_url || d.public_fallback_url || d.video_url || '';\nif (!playUrl) throw new Error('未找到可用短剧视频流');\nplayUrl;\n</js>"
+    },
+    "ruleExplore": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]||$.data[*].books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.hd_cover_url||$.cover_url",
+      "intro": "$.summary||$.desc##\\n",
+      "kind": "@js:\nvar tags = ['短剧'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar st = String(java.getString('$.status') || '').trim(); if (st && st !== '未知') tags.push(st);\nvar sub = String(java.getString('$.sub_info') || '').trim(); if (sub) tags.push(sub);\ntags.join(',');",
+      "lastChapter": "$.status",
+      "name": "$.title"
+    },
+    "ruleSearch": {
+      "author": "$.author",
+      "bookList": "$.data.books[*]",
+      "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
+      "coverUrl": "$.cover_url",
+      "intro": "$.summary",
+      "kind": "@js:\nvar tags = ['短剧'];\nvar cat = String(java.getString('$.category') || '').trim(); if (cat) tags.push(cat);\nvar sc = String(java.getString('$.score') || '').trim(); if (sc && Number(sc) > 0) tags.push(sc + '分');\nvar sub = String(java.getString('$.sub_info') || '').trim(); if (sub) tags.push(sub);\ntags.join(',');",
+      "lastChapter": "$.status",
+      "name": "$.title"
+    },
+    "ruleToc": {
+      "chapterList": "<js>\nvar EDGE_BASE = 'https://fq.smallyoung.cn';\nvar quality = '';\ntry {\n  var rawVar = (book.getVariable('custom') != '' && book.getVariable('custom') != null) ? book.getVariable('custom') : source.getVariable();\n  if (rawVar) { var v = JSON.parse(rawVar); if (v && v.quality) quality = String(v.quality); }\n} catch (e) {}\nvar json = JSON.parse(result);\nif (json.code !== 0 || !json.data) throw new Error(json.message || '获取短剧分集目录失败');\nvar data = json.data;\nvar seriesId = String(data.book_id || '');\nvar list = Array.isArray(data.chapter_list) ? data.chapter_list : [];\nlist.map(function(c, idx) {\n  var u = EDGE_BASE + '/api/video/playinfo?item_id=' + c.item_id + '&series_id=' + seriesId + '&index=' + idx;\n  if (quality) u += '&quality=' + encodeURIComponent(quality);\n  return {\n    title: String(c.title || ('第' + (idx + 1) + '集')),\n    url: u,\n    updateTime: c.update_time || '',\n    isVolume: false\n  };\n});\n</js>",
+      "chapterName": "title",
+      "chapterUrl": "url",
+      "isVolume": "isVolume",
+      "updateTime": "updateTime"
+    },
+    "searchUrl": "https://fq.smallyoung.cn/api/search?query={{key}}&page={{page}}&type=drama",
+    "weight": 70
+  }
+]

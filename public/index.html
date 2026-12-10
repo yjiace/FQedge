@@ -785,6 +785,38 @@
           </div>
         </div>
 
+        <!-- Legado-E Multimedia Book Source -->
+        <div class="client-box">
+          <div class="client-box-head">
+            <div class="client-box-title">
+              🎬 legado-E（阅读 Sigma）全媒体书源
+              <span class="pill orange">音频/视频/漫画</span>
+            </div>
+            <div class="qr-mode-tabs" id="qrEModeTabs">
+              <button type="button" class="qr-mode-btn active" data-mode="scheme">扫码一键导入</button>
+              <button type="button" class="qr-mode-btn" data-mode="raw">纯链接二维码</button>
+            </div>
+          </div>
+
+          <div class="legado-layout">
+            <div class="qr-panel">
+              <div class="qr-box" id="legadoEQrBox" title="使用 legado-E（阅读 Sigma）扫码导入全媒体书源"></div>
+              <div class="sub" id="qrEModeHint" style="text-align:center;">legado-E「扫码导入」直达</div>
+            </div>
+            <div class="client-info">
+              <div class="sub">
+                专为 <strong>Luoyacheng/legado-E</strong> 定制的 4 合 1 书源组：<strong>番茄小说(文本)</strong>、<strong>番茄漫画(图片)</strong>、<strong>番茄听书(音频流)</strong>、<strong>番茄短剧(视频流)</strong>，支持透明 CENC 流解密与进度拖拽。
+              </div>
+              <div class="url-box" id="legadoEUrlText">-</div>
+              <div class="btn-group">
+                <a class="btn btn-primary btn-sm btn-link" id="btnLegadoEImport" href="#">🎬 一键导入 Sigma</a>
+                <button class="btn btn-secondary btn-sm" type="button" id="btnCopyLegadoE">复制书源链接</button>
+                <a class="btn btn-secondary btn-sm btn-link" id="btnDownloadLegadoE" href="/api/legado-e.json?download=1">下载 JSON</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Tampermonkey Userscript -->
         <div class="client-box">
           <div class="client-box-head">
@@ -1774,11 +1806,29 @@
       ]},
       { id: "playinfo", method: "GET", path: "/api/audio/playinfo", desc: "听书地址", params: [
         { name: "item_id", label: "章节 ID (item_id)", value: "" },
-        { name: "tone_id", label: "音色 ID (tone_id)", value: "1" },
+        { name: "book_id", label: "书籍 ID (可选, 用于自动匹配音色)", value: "" },
+        { name: "tone_id", label: "音色 ID (0=真人/自动)", value: "0" },
+      ]},
+      { id: "audioStream", method: "GET", path: "/api/audio/stream", desc: "听书音频流(.m4a)", params: [
+        { name: "item_id", label: "章节 ID (item_id)", value: "" },
+        { name: "book_id", label: "书籍 ID (可选)", value: "" },
+        { name: "tone_id", label: "音色 ID (0=自动)", value: "0" },
       ]},
       { id: "timepoint", method: "GET", path: "/api/audio/timepoint", desc: "听书时间点", params: [
         { name: "item_id", label: "章节 ID (item_id)", value: "" },
         { name: "tone_id", label: "音色 ID (tone_id)", value: "1" },
+      ]},
+      { id: "videoPlayinfo", method: "GET", path: "/api/video/playinfo", desc: "短剧播放信息", params: [
+        { name: "item_id", label: "剧集 item_id", value: "" },
+        { name: "series_id", label: "短剧 series_id (可选)", value: "" },
+        { name: "index", label: "集数索引 (0-based)", value: "0" },
+        { name: "quality", label: "清晰度 (360p/480p/540p/720p/1080p)", value: "" },
+      ]},
+      { id: "videoStream", method: "GET", path: "/api/video/stream", desc: "短剧视频流(.mp4)", params: [
+        { name: "item_id", label: "剧集 item_id", value: "" },
+        { name: "series_id", label: "短剧 series_id (可选)", value: "" },
+        { name: "index", label: "集数索引 (0-based)", value: "0" },
+        { name: "quality", label: "清晰度 (可选)", value: "" },
       ]},
       { id: "comicImg", method: "GET", path: "/api/comic/image", desc: "漫画图代理", params: [
         { name: "url", label: "官方图片 URL", value: "" },
@@ -1794,14 +1844,17 @@
         { name: "scope", label: "作用域选择器 (可选)", value: "#reader" },
       ]},
       { id: "legadoSource", method: "GET", path: "/api/legado.json", desc: "Legado 书源", params: [] },
+      { id: "legadoESource", method: "GET", path: "/api/legado-e.json", desc: "legado-E 全媒体书源", params: [] },
       { id: "userscript", method: "GET", path: "/api/fqweb-edge-helper.user.js", desc: "油猴脚本", params: [] },
       { id: "catList", method: "GET", path: "/api/category/list", desc: "分类列表", params: [
         { name: "gender", label: "频道 (1男/0女/2出版/all)", value: "1" },
+        { name: "type", label: "类型 (novel/audio/comic/drama/publish)", value: "novel" },
         { name: "source", label: "来源 (app/web)", value: "app" },
       ]},
       { id: "catBooks", method: "GET", path: "/api/category/books", desc: "分类书单", params: [
-        { name: "category_id", label: "分类 ID (如 7=玄幻)", value: "7" },
+        { name: "category_id", label: "分类 ID (如 7=玄幻, 261=都市日常)", value: "7" },
         { name: "gender", label: "频道 (1男/0女/2出版)", value: "1" },
+        { name: "type", label: "类型 (novel/audio/comic/drama/publish)", value: "novel" },
         { name: "source", label: "来源 (app/web/auto)", value: "app" },
         { name: "status", label: "状态 (all/0完结/1连载/3今日更新)", value: "all" },
         { name: "word_count", label: "字数 (lt30/gt30/gt50/gt100/gt200/gt300)", value: "all" },
@@ -2239,15 +2292,24 @@
       const legadoJsonUrl = `${origin}/api/legado.json${qs}`;
       const legadoDownloadUrl = `${origin}/api/legado.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
       const legadoSchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoJsonUrl)}`;
+      const legadoEJsonUrl = `${origin}/api/legado-e.json${qs}`;
+      const legadoEDownloadUrl = `${origin}/api/legado-e.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
+      const legadoESchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoEJsonUrl)}`;
       const userscriptUrl = `${origin}/api/fqweb-edge-helper.user.js${qs}`;
-      return { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, userscriptUrl };
+      return { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl, userscriptUrl };
     }
 
+    let qrEMode = "scheme";
+
     function refreshClientLinks() {
-      const { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, userscriptUrl } = getClientUrls();
+      const { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl, userscriptUrl } = getClientUrls();
       document.getElementById("legadoUrlText").textContent = legadoJsonUrl;
       document.getElementById("btnLegadoImport").href = legadoSchemeUrl;
       document.getElementById("btnDownloadLegado").href = legadoDownloadUrl;
+
+      document.getElementById("legadoEUrlText").textContent = legadoEJsonUrl;
+      document.getElementById("btnLegadoEImport").href = legadoESchemeUrl;
+      document.getElementById("btnDownloadLegadoE").href = legadoEDownloadUrl;
 
       document.getElementById("userscriptUrlText").textContent = userscriptUrl;
       document.getElementById("btnInstallUserscript").href = userscriptUrl;
@@ -2256,6 +2318,11 @@
       document.getElementById("legadoQrBox").innerHTML = renderQrSvg(qrPayload);
       document.getElementById("qrModeHint").textContent =
         qrMode === "scheme" ? "阅读 App「扫码导入」直达" : "书源 JSON 直链二维码";
+
+      const qrEPayload = qrEMode === "scheme" ? legadoESchemeUrl : legadoEJsonUrl;
+      document.getElementById("legadoEQrBox").innerHTML = renderQrSvg(qrEPayload);
+      document.getElementById("qrEModeHint").textContent =
+        qrEMode === "scheme" ? "legado-E「扫码导入」直达" : "legado-E JSON 直链二维码";
     }
 
     async function copyToClipboard(text, okMsg) {
@@ -2286,6 +2353,16 @@
       });
     });
 
+    document.querySelectorAll("#qrEModeTabs .qr-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        qrEMode = btn.dataset.mode || "scheme";
+        document.querySelectorAll("#qrEModeTabs .qr-mode-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+        refreshClientLinks();
+      });
+    });
+
     document.getElementById("chkEmbedApiKey").addEventListener("change", refreshClientLinks);
     apiKeyInput.addEventListener("input", () => {
       if (document.getElementById("chkEmbedApiKey").checked) refreshClientLinks();
@@ -2293,6 +2370,10 @@
 
     document.getElementById("btnCopyLegado").addEventListener("click", () => {
       copyToClipboard(getClientUrls().legadoJsonUrl, "已复制 Legado 书源链接");
+    });
+
+    document.getElementById("btnCopyLegadoE").addEventListener("click", () => {
+      copyToClipboard(getClientUrls().legadoEJsonUrl, "已复制 legado-E 全媒体书源链接");
     });
 
     document.getElementById("btnCopyUserscript").addEventListener("click", () => {
