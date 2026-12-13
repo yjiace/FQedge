@@ -1272,6 +1272,22 @@ test("device pool: sticky primary, concurrency spread, failure cooldown failover
   assert.deepEqual(verifyRes.data.removed_device_ids, [dev2]);
   assert.equal(verifyRes.data.devices.length, 1);
 
+  // 6c. When all pool devices become degraded (even after cooldown expires), next chapter request auto-heals & evicts dead slots
+  dm.lastAutoProvisionAt = 0;
+  for (const s of dm.pool) {
+    s.failCount = 3;
+    s.cooldownUntil = Date.now() - 10_000; // cooldown already expired, still permanently degraded!
+  }
+  const deadIds = dm.pool.map((s) => s.device.device_id);
+  failDeviceId = null;
+  const healedCh = await (await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts)).json();
+  assert.equal(healedCh.code, 0);
+  assert.equal(healedCh.data.text, "设备池容灾正文");
+  const healedInfo = await (await handleRequest(new Request("https://fq.example.com/api/device/info"), env, opts)).json();
+  assert.equal(healedInfo.data.pool.healthy, 1);
+  assert.equal(healedInfo.data.pool.degraded, 0);
+  assert.equal(deadIds.includes(healedInfo.data.device_id), false);
+
   // 7. Revoke all wipes KV cleanly
   failDeviceId = null;
   const removeAll = await (await handleRequest(new Request("https://fq.example.com/api/device?all=1", { method: "DELETE" }), env, opts)).json();

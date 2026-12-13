@@ -692,7 +692,7 @@ export class FanqieClient {
   }
 
   async webGetJson(path, query = {}) {
-    const slot = await this.deviceManager.acquireSlot({ allowFallback: true });
+    const slot = await this.deviceManager.acquireSlot({ allowAutoHeal: false, allowFallback: true });
     if (!slot) {
       return this.appGetJson(path, query);
     }

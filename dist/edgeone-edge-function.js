@@ -3964,6 +3964,7 @@ class DeviceManager {
     this.lastAutoProvisionAt = 0;
     this._lastHydratedAt = 0;
     this._ensureInflight = null;
+    this._autoHealInflight = null;
     this._replaceInflight = null;
     this._refreshKeyInflightMap = new Map();
   }
@@ -4043,20 +4044,22 @@ class DeviceManager {
     return !slot.verified && (slot.totalSuccess || 0) === 0 && (slot.failCount || 0) > 0;
   }
 
+  _isDegraded(slot, maxFails = this.getPoolConfig().maxFails) {
+    if (!slot || slot.device.fallback || slot.device.manual) return false;
+    return this._isBornDead(slot) || (slot.failCount || 0) >= maxFails;
+  }
+
   _isSlotAvailable(slot, now = Date.now()) {
     if (!slot || slot.device.fallback) return false;
-    if (this._isBornDead(slot)) return false;
+    if (this._isDegraded(slot)) return false;
     return now >= (slot.cooldownUntil || 0);
   }
 
   _getSlotState(slot, now = Date.now(), maxFails = this.getPoolConfig().maxFails) {
     if (!slot) return "none";
     if (slot.device.fallback) return "fallback";
-    if (this._isBornDead(slot)) return "degraded";
-    if (slot.cooldownUntil > now) {
-      return slot.failCount >= maxFails ? "degraded" : "cooldown";
-    }
-    if (slot.failCount >= maxFails) return "degraded";
+    if (this._isDegraded(slot, maxFails)) return "degraded";
+    if (slot.cooldownUntil > now) return "cooldown";
     if (slot.device.device_id === this.primaryId) return "primary";
     return "healthy";
   }
@@ -4119,6 +4122,7 @@ class DeviceManager {
       this.kvWriteJson(KV_POOL_KEY, {
         version: 2,
         primary_id: primary?.device?.device_id || realSlots[0].device.device_id,
+        last_auto_provision_at: this.lastAutoProvisionAt || 0,
         updated_at: Date.now(),
         slots: realSlots.map(serializeSlot),
       }),
@@ -4334,6 +4338,9 @@ class DeviceManager {
           cachedPool.primary_id && seen.has(String(cachedPool.primary_id))
             ? String(cachedPool.primary_id)
             : loaded[0].device.device_id;
+        if (Number(cachedPool.last_auto_provision_at) > this.lastAutoProvisionAt) {
+          this.lastAutoProvisionAt = Number(cachedPool.last_auto_provision_at);
+        }
         this._lastHydratedAt = now;
         return;
       }
@@ -4706,13 +4713,45 @@ class DeviceManager {
     return null;
   }
 
+  async _tryAutoHealSlot() {
+    if (this.getManualDevice()) return null;
+    const now = Date.now();
+    if (!this._canAutoProvision(now)) return null;
+    if (this._autoHealInflight) return this._autoHealInflight;
+
+    this.lastAutoProvisionAt = now;
+    this._autoHealInflight = (async () => {
+      try {
+        // Bounded 2-probe budget: fast enough to never hit EdgeOne HTTP 545 CPU/subrequest limits
+        const fresh = await this._provisionSlotRaw({ maxProbeAttempts: 2, requireVerified: false });
+        if (!fresh) {
+          await this.persistPool({ syncLegacy: false });
+          return null;
+        }
+        // Evict all permanently degraded slots when healing succeeds so dead devices never accumulate
+        const maxFails = this.getPoolConfig().maxFails;
+        this.pool = this.pool.filter((s) => !this._isDegraded(s, maxFails));
+        this._upsertSlot(fresh, { makePrimary: true });
+        await this.persistPool({ syncLegacy: true });
+        return fresh;
+      } catch {
+        await this.persistPool({ syncLegacy: false });
+        return null;
+      }
+    })().finally(() => {
+      this._autoHealInflight = null;
+    });
+
+    return this._autoHealInflight;
+  }
+
   /**
    * Acquire a device slot using:
    * 1. Sticky Primary (reuse verified primary while idle & within sticky TTL/request window)
    * 2. Concurrency Spread (when primary has inflight > 0, spread concurrent load across other verified healthy slots)
-   * 3. Failure Cooldown + Proven Fallback (skip cooling-down / born-dead slots; never churn unverified registrations mid-request)
+   * 3. Failure Cooldown + Bounded Auto-Heal (permanently isolate degraded slots; when no healthy slot remains, auto-register a fresh verified device within EdgeOne budget & KV-shared cooldown)
    */
-  async acquireSlot({ excludeIds = [], allowFallback = true } = {}) {
+  async acquireSlot({ excludeIds = [], allowAutoHeal = true, allowFallback = true } = {}) {
     await this.ensurePoolReady();
     const now = Date.now();
     const cfg = this.getPoolConfig();
@@ -4783,21 +4822,29 @@ class DeviceManager {
       return markSelected(chosen, chosen.device.device_id === this.primaryId);
     }
 
-    // All real pool slots are cooling down / born-dead / excluded -> use proven DEFAULT_DEVICE emergency fallback
+    // No healthy device left in pool -> auto-register & verify a replacement (KV-throttled & EdgeOne-safe)
+    if (allowAutoHeal && !isManual && this._canAutoProvision(now)) {
+      const healed = await this._tryAutoHealSlot();
+      if (healed && !excludeSet.has(healed.device.device_id)) {
+        return markSelected(healed, true);
+      }
+    }
+
+    // Next fallback: cooling-down (not permanently degraded) slot with earliest cooldown expiry
+    const cooling = this.pool
+      .filter((s) => !excludeSet.has(s.device.device_id) && !this._isDegraded(s, cfg.maxFails))
+      .sort((a, b) => (a.cooldownUntil - b.cooldownUntil) || (a.inflight - b.inflight));
+
+    if (cooling.length > 0) {
+      return markSelected(cooling[0], cooling[0].device.device_id === this.primaryId);
+    }
+
+    // Emergency fallback to DEFAULT_DEVICE when all pool slots are permanently degraded
     if (allowFallback && !isManual) {
       const fb = this.getFallbackSlot();
       if (!excludeSet.has(fb.device.device_id)) {
         return markSelected(fb, false);
       }
-    }
-
-    // Last resort: non-excluded slot with earliest cooldown expiry
-    const remaining = this.pool
-      .filter((s) => !excludeSet.has(s.device.device_id) && !this._isBornDead(s))
-      .sort((a, b) => (a.cooldownUntil - b.cooldownUntil) || (a.inflight - b.inflight));
-
-    if (remaining.length > 0) {
-      return markSelected(remaining[0], remaining[0].device.device_id === this.primaryId);
     }
 
     return null;
@@ -4832,9 +4879,14 @@ class DeviceManager {
     slot.totalFail = (slot.totalFail || 0) + 1;
     slot.lastError = String(reason || "upstream error").slice(0, 180);
 
-    // Born-dead unverified device: evict immediately if other slots exist, otherwise long-degrade it
-    if (!slot.verified && (slot.totalSuccess || 0) === 0 && !slot.device.manual) {
-      if (this.pool.length > 1) {
+    // Born-dead unverified device OR permanently degraded device (>= maxFails consecutive failures):
+    // evict immediately when other non-degraded slots exist so dead devices never accumulate in the pool
+    const reachedDegraded = !slot.device.manual && (this._isBornDead(slot) || slot.failCount >= cfg.maxFails);
+    if (reachedDegraded) {
+      const otherHealthy = this.pool.some(
+        (s) => s.device.device_id !== slot.device.device_id && !this._isDegraded(s, cfg.maxFails)
+      );
+      if (otherHealthy) {
         const idx = this.pool.findIndex((s) => s.device.device_id === slot.device.device_id);
         if (idx !== -1) {
           this.pool.splice(idx, 1);
@@ -5798,7 +5850,7 @@ class FanqieClient {
   }
 
   async webGetJson(path, query = {}) {
-    const slot = await this.deviceManager.acquireSlot({ allowFallback: true });
+    const slot = await this.deviceManager.acquireSlot({ allowAutoHeal: false, allowFallback: true });
     if (!slot) {
       return this.appGetJson(path, query);
     }
