@@ -8,7 +8,7 @@ import { decryptFontText, listSupportedFonts } from "./font.js";
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "Content-Type, Authorization, X-API-Key",
   "Access-Control-Max-Age": "86400",
 };
@@ -62,8 +62,12 @@ export function getApiManifest() {
     source: "番茄小说助手.js -> EdgeOne Web API",
     endpoints: [
       { method: "GET", path: "/api/health", description: "健康检查与设备状态" },
-      { method: "GET", path: "/api/device/info", params: "init=0|1", description: "当前注册设备与完整硬件指纹信息" },
-      { method: "POST", path: "/api/device/refresh", description: "强制重新注册匿名设备与密钥" },
+      { method: "GET", path: "/api/device/info", params: "init=0|1", description: "设备池状态、当前主用设备与全部硬件指纹信息" },
+      { method: "POST", path: "/api/device/add", params: "count=1..3", description: "注册新虚拟设备并加入设备池" },
+      { method: "POST", path: "/api/device/refresh", params: "device_id(可选), all=0|1", description: "刷新替换指定设备、当前主用设备或重置整个设备池" },
+      { method: "POST", path: "/api/device/primary", params: "device_id", description: "将设备池中的指定设备设为主用（并解除冷却）" },
+      { method: "POST", path: "/api/device/recover", params: "device_id(可选)", description: "手动解除指定设备或全部设备的异常冷却状态" },
+      { method: "POST/DELETE", path: "/api/device/remove", aliases: ["/api/device"], params: "device_id | all=1", description: "注销并移除指定设备或清空整个设备池与 KV 缓存" },
       { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type(1|2|3|5|8|11|19), type(novel|audio|comic|drama|manju), selected_items, raw" },
       { method: "GET", path: "/api/search/landing", params: "raw", description: "热搜词与搜索推荐" },
       { method: "GET", path: "/api/category/list", params: "gender=1|0|2|all, type=novel|audio|comic|drama|publish, genre_type, source=app|web, raw", description: "统一分类列表（默认 App 端，兼容 Web 端与多内容类型）" },
@@ -507,14 +511,14 @@ export async function handleRequest(request, env = {}, options = {}) {
       });
     }
 
-    // 14. Current Device & Fingerprint Info
+    // 14. Current Device Pool & Fingerprint Info
     if (path === "/api/device/info") {
       const shouldInit = q("init") === "1" || q("init") === "true";
       if (shouldInit) {
-        await deviceManager.ensureDevice();
-        if (!deviceManager.keyInfo?.key) {
+        const slot = await deviceManager.ensurePoolReady();
+        if (slot && !slot.keyInfo?.key) {
           try {
-            await deviceManager.ensureKeyinfo();
+            await deviceManager.ensureSlotKeyinfo(slot);
           } catch {
             // Keep device info visible even if key registration fails temporarily
           }
@@ -525,13 +529,75 @@ export async function handleRequest(request, env = {}, options = {}) {
       return ok(deviceManager.getStatus({ includeDetails: true }));
     }
 
-    // 15. Force Refresh Device & Key
+    // 15. Force Refresh Device (primary, specific device_id, or all)
     if (path === "/api/device/refresh") {
       if (request.method !== "POST") {
         return fail("请使用 POST 方法刷新设备", 405);
       }
-      await deviceManager.replaceDevice(true);
+      const body = await readJsonBody(request);
+      const isAll =
+        q("all") === "1" ||
+        q("all") === "true" ||
+        q("mode") === "all" ||
+        body.all === true ||
+        body.all === 1 ||
+        body.mode === "all";
+      const targetId = String(body.device_id ?? q("device_id") ?? "").trim();
+      await deviceManager.replaceDevice(true, isAll ? "all" : targetId || null);
       return ok(deviceManager.getStatus({ includeDetails: true }));
+    }
+
+    // 15b. Add New Device(s) to Pool
+    if (path === "/api/device/add") {
+      if (request.method !== "POST") {
+        return fail("请使用 POST 方法新增设备", 405);
+      }
+      const body = await readJsonBody(request);
+      const count = body.count ?? q("count", "1");
+      const res = await deviceManager.addDevice({ count });
+      return ok({ ...res.status, added_device_ids: res.added_device_ids });
+    }
+
+    // 15c. Switch Sticky Primary Device
+    if (path === "/api/device/primary") {
+      if (request.method !== "POST") {
+        return fail("请使用 POST 方法切换主用设备", 405);
+      }
+      const body = await readJsonBody(request);
+      const deviceId = String(body.device_id ?? q("device_id") ?? "").trim();
+      if (!deviceId) return fail("缺少必填参数 device_id", 400);
+      const status = await deviceManager.setPrimaryDevice(deviceId);
+      return ok(status);
+    }
+
+    // 15d. Recover Cooldown Device(s)
+    if (path === "/api/device/recover") {
+      if (request.method !== "POST") {
+        return fail("请使用 POST 方法解除设备冷却", 405);
+      }
+      const body = await readJsonBody(request);
+      const deviceId = String(body.device_id ?? q("device_id") ?? "").trim();
+      const status = await deviceManager.recoverDevice(deviceId || null);
+      return ok(status);
+    }
+
+    // 15e. Revoke / Remove Device from Pool & KV
+    if (path === "/api/device/remove" || path === "/api/device") {
+      if (request.method !== "POST" && request.method !== "DELETE") {
+        return fail("请使用 POST 或 DELETE 方法注销设备", 405);
+      }
+      const body = await readJsonBody(request);
+      const isAll =
+        q("all") === "1" ||
+        q("all") === "true" ||
+        body.all === true ||
+        body.all === 1;
+      const deviceId = String(body.device_id ?? q("device_id") ?? "").trim();
+      if (!isAll && !deviceId) {
+        return fail("请传入 device_id 注销单台设备，或传入 all=1 注销全部设备", 400);
+      }
+      const res = await deviceManager.removeDevice(deviceId || null, { all: isAll });
+      return ok({ ...res.status, removed_device_ids: res.removed_device_ids });
     }
 
     // 16. Legacy FQWeb /reading/* Signed Proxy

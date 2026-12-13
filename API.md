@@ -78,8 +78,12 @@
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | 系统 | `GET` | `/api` | `/api/index` | 无 | 返回接口清单元数据 |
 | 系统 | `GET` | `/api/health` | `/health` | 无 | 健康检查、设备脱敏状态、KV 状态与支持字体列表 |
-| 运维 | `GET` | `/api/device/info` | - | 无 | 查看当前注册设备、密钥状态与完整硬件指纹（支持 `init=1` 自动初始化） |
-| 运维 | `POST` | `/api/device/refresh` | - | 无 | 强制丢弃旧设备并重新注册新设备与密钥 |
+| 运维 | `GET` | `/api/device/info` | - | 无 | 查看设备池状态、当前主用设备、密钥状态与全部硬件指纹（支持 `init=1` 自动初始化） |
+| 运维 | `POST` | `/api/device/add` | - | 无 | 注册新虚拟设备并加入设备池（支持 `count=1..3`） |
+| 运维 | `POST` | `/api/device/refresh` | - | 无 | 刷新替换当前主用设备、指定设备（`device_id`）或重置整个设备池（`all=1`） |
+| 运维 | `POST` | `/api/device/primary` | - | 无 | 将指定 `device_id` 切换为当前主用设备（并清除其冷却状态） |
+| 运维 | `POST` | `/api/device/recover` | - | 无 | 手动解除指定设备（`device_id`）或全部设备的异常冷却状态 |
+| 运维 | `POST/DELETE` | `/api/device/remove` | `/api/device` | 无 | 注销并移除指定设备（`device_id`）或清空全部设备与 KV 缓存（`all=1`） |
 | 搜索 | `GET` | `/api/search` | `/search` | 60s | 搜索（支持 `tab_type`：`1` 综合 / `2` 听书 / `3` 书籍 / `5` 全文 / `8` 漫画 / `11` 短剧 / `19` 漫剧，或 `type=novel\|audio\|comic\|drama\|manju`） |
 | 搜索 | `GET` | `/api/search/landing` | - | 300s | 搜索页热搜词与推荐书籍 |
 | 发现 | `GET` | `/api/category/list` | - | 1800s | 统一分类列表（支持 `type=novel\|audio\|comic\|drama\|publish` 与 `genre_type`） |
@@ -163,16 +167,24 @@ curl "https://your-domain.com/api/device/info?init=1" \
   -H "X-API-Key: your-secret"
 ```
 
-### 3.4 手动刷新设备 `POST /api/device/refresh`
+### 3.4 手动刷新 / 替换设备 `POST /api/device/refresh`
 
-强制清除现有设备与密钥缓存，立即重新注册一套全新随机硬件并激活特权、拉取新密钥。
+支持 3 种模式：
+- 不传参：丢弃当前主用设备并重新注册新设备替换；
+- `device_id=<id>`：仅替换设备池中的指定设备；
+- `all=1`：注销池中全部设备并重新注册 1 台全新设备。
 
 ```bash
 curl -X POST "https://your-domain.com/api/device/refresh" \
   -H "X-API-Key: your-secret"
 ```
 
-返回 `data` 为最新设备状态与完整硬件指纹对象（结构同 `/api/device/info`）。
+### 3.5 设备池管理与注销接口
+
+- **新增设备入池**：`POST /api/device/add?count=1`（单次 1~3 台，受 `FQ_DEVICE_POOL_SIZE` 上限控制，默认 4 台）。
+- **切换主用设备**：`POST /api/device/primary?device_id=<id>`（同时清除冷却状态）。
+- **解除异常冷却**：`POST /api/device/recover`（传 `device_id` 解除单台，不传解除全部）。
+- **注销移除设备**：`POST /api/device/remove?device_id=<id>` 或 `DELETE /api/device?all=1`（从内存与 `FQ_KV` 彻底清除设备指纹与绑定密钥；若注销当前主用设备且池内仍有其他设备，会自动晋升最健康的设备为主用）。
 
 ---
 

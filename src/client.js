@@ -624,8 +624,8 @@ export class FanqieClient {
     this.hongguo = new HongguoClient(this.deviceManager?.kv || null, fetchImpl);
   }
 
-  async _appRequestOnce(path, query, extraHeaders = {}) {
-    const device = await this.deviceManager.ensureDevice();
+  async _appRequestWithSlot(slot, path, query, extraHeaders = {}) {
+    const device = slot.device;
     const url = `${APP_BASE_URL}${path}?${buildAppQuery(device, query).toString()}`;
     const signed = await signRequest(url);
     const res = await this.fetch(url, {
@@ -640,47 +640,90 @@ export class FanqieClient {
     return { status: res.status, ok: res.ok, text, url };
   }
 
-  async appGetJson(path, query = {}, extraHeaders = {}) {
-    let res = await this._appRequestOnce(path, query, extraHeaders);
-    if (!res.text) {
-      const replaced = await this.deviceManager.replaceDevice(false);
-      if (replaced) {
-        res = await this._appRequestOnce(path, query, extraHeaders);
+  async appGetJson(path, query = {}, extraHeaders = {}, options = {}) {
+    // Caller-managed slot (e.g. chapter/batch requests that bind keyInfo to a specific device)
+    if (options.slot) {
+      const res = await this._appRequestWithSlot(options.slot, path, query, extraHeaders);
+      if (!res.text) {
+        throw new Error(`上游接口 ${path} 返回空响应 (HTTP ${res.status})`);
+      }
+      try {
+        return JSON.parse(res.text);
+      } catch {
+        throw new Error(`上游接口 ${path} 返回非 JSON 内容 (HTTP ${res.status})`);
       }
     }
-    if (!res.text) {
-      throw new Error(`上游接口 ${path} 返回空响应 (HTTP ${res.status})`);
+
+    const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts || 2));
+    const triedIds = [];
+    let lastError = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const slot = await this.deviceManager.acquireSlot({
+        excludeIds: triedIds,
+        allowAutoExpand: true,
+      });
+      if (!slot) break;
+      try {
+        const res = await this._appRequestWithSlot(slot, path, query, extraHeaders);
+        if (!res.text) {
+          lastError = new Error(`上游接口 ${path} 返回空响应 (HTTP ${res.status})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(slot.device.device_id);
+          continue;
+        }
+        let parsed;
+        try {
+          parsed = JSON.parse(res.text);
+        } catch {
+          lastError = new Error(`上游接口 ${path} 返回非 JSON 内容 (HTTP ${res.status})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(slot.device.device_id);
+          continue;
+        }
+        await this.deviceManager.reportSlotSuccess(slot);
+        return parsed;
+      } finally {
+        this.deviceManager.releaseSlot(slot);
+      }
     }
-    this.deviceManager.markHealthy();
-    try {
-      return JSON.parse(res.text);
-    } catch {
-      throw new Error(`上游接口 ${path} 返回非 JSON 内容 (HTTP ${res.status})`);
-    }
+
+    throw lastError || new Error(`上游接口 ${path} 请求失败`);
   }
 
   async webGetJson(path, query = {}) {
-    const device = await this.deviceManager.ensureDevice();
-    const qs = buildAppQuery(device, query).toString();
-    const webUrl = `${WEB_BASE_URL}${path}?${qs}`;
-    const signed = await signRequest(webUrl);
+    const slot = await this.deviceManager.acquireSlot({ allowAutoExpand: false });
+    if (!slot) {
+      return this.appGetJson(path, query);
+    }
+    let res;
+    let text;
+    try {
+      const qs = buildAppQuery(slot.device, query).toString();
+      const webUrl = `${WEB_BASE_URL}${path}?${qs}`;
+      const signed = await signRequest(webUrl);
 
-    let res = await this.fetch(webUrl, {
-      method: "GET",
-      headers: {
-        ...signed,
-        "User-Agent": WEB_USER_AGENT,
-        Referer: "https://fanqienovel.com/",
-      },
-    });
-    let text = await res.text();
+      res = await this.fetch(webUrl, {
+        method: "GET",
+        headers: {
+          ...signed,
+          "User-Agent": WEB_USER_AGENT,
+          Referer: "https://fanqienovel.com/",
+        },
+      });
+      text = await res.text();
+    } finally {
+      this.deviceManager.releaseSlot(slot);
+    }
 
     // Fallback to reading.snssdk.com if fanqienovel.com fails or returns empty/non-JSON
     if (!res.ok || !text || !text.trim().startsWith("{")) {
       return this.appGetJson(path, query);
     }
     try {
-      return JSON.parse(text);
+      const parsed = JSON.parse(text);
+      await this.deviceManager.reportSlotSuccess(slot);
+      return parsed;
     } catch {
       return this.appGetJson(path, query);
     }
@@ -906,38 +949,147 @@ export class FanqieClient {
     return out;
   }
 
-  async getChapter(itemId, { format = "raw", origin = "" } = {}, _retry = 0) {
-    if (_retry > 4) {
-      throw new Error(`获取章节正文失败(重试超限): ${itemId}`);
-    }
-    const keyInfo = await this.deviceManager.ensureKeyinfo();
-    const resJson = await this.appGetJson("/reader/full/v", {
-      item_id: String(itemId),
-      req_type: "1",
-    });
-    const data = resJson?.data;
-    if (!data) {
-      return this.getChapter(itemId, { format, origin }, _retry + 1);
-    }
+  async getChapter(itemId, { format = "raw", origin = "" } = {}) {
+    const maxAttempts = 3;
+    const triedIds = [];
+    const refreshedKeyIds = new Set();
+    let lastError = null;
 
-    if (
-      data.content === "Invalid" ||
-      (data.key_version !== undefined && Number(data.key_version) !== Number(keyInfo?.keyver))
-    ) {
-      if (data.content === "Invalid") {
-        await this.deviceManager.refreshKey();
-      } else {
-        await this.deviceManager.ensureKeyinfo(parseInt(data.key_version, 10));
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const slot = await this.deviceManager.acquireSlot({
+        excludeIds: triedIds,
+        allowAutoExpand: true,
+      });
+      if (!slot) break;
+
+      const devId = slot.device.device_id;
+      try {
+        let keyInfo;
+        try {
+          keyInfo = await this.deviceManager.ensureSlotKeyinfo(slot);
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        const res = await this._appRequestWithSlot(slot, "/reader/full/v", {
+          item_id: String(itemId),
+          req_type: "1",
+        });
+
+        if (!res.text) {
+          lastError = new Error(`上游接口 /reader/full/v 返回空响应 (HTTP ${res.status})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        let resJson;
+        try {
+          resJson = JSON.parse(res.text);
+        } catch {
+          lastError = new Error(`上游接口 /reader/full/v 返回非 JSON 内容 (HTTP ${res.status})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        if (resJson?.code !== undefined && Number(resJson.code) !== 0) {
+          const upMsg = resJson?.message || resJson?.msg || "";
+          lastError = new Error(
+            `上游接口 /reader/full/v 返回错误 (code=${resJson.code}${upMsg ? `: ${upMsg}` : ""})`
+          );
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        const data = resJson?.data;
+        if (!data || typeof data !== "object") {
+          lastError = new Error(`上游接口 /reader/full/v 未返回章节数据 (item_id=${itemId})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        if (data.code !== undefined && Number(data.code) !== 0) {
+          const chMsg = data.message || data.msg || "";
+          lastError = new Error(
+            `章节获取失败 (code=${data.code}${chMsg ? `: ${chMsg}` : ""})`
+          );
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        const keyMismatch =
+          data.content === "Invalid" ||
+          (data.key_version !== undefined && Number(data.key_version) !== Number(keyInfo?.keyver));
+
+        if (keyMismatch) {
+          if (!refreshedKeyIds.has(devId)) {
+            refreshedKeyIds.add(devId);
+            try {
+              if (data.content === "Invalid") {
+                await this.deviceManager.refreshSlotKey(slot);
+              } else {
+                await this.deviceManager.ensureSlotKeyinfo(slot, parseInt(data.key_version, 10));
+              }
+              continue; // Retry with refreshed key on same slot
+            } catch (err) {
+              lastError = err instanceof Error ? err : new Error(String(err));
+              await this.deviceManager.reportSlotFailure(slot, lastError.message);
+              triedIds.push(devId);
+              continue;
+            }
+          }
+          lastError = new Error(`章节密钥校验持续失败 (item_id=${itemId}, key_version=${data.key_version ?? "-"})`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        if (!data.content || typeof data.content !== "string") {
+          lastError = new Error(
+            `上游返回空章节密文 (item_id=${itemId}, code=${resJson?.code ?? "-"})`
+          );
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+          continue;
+        }
+
+        try {
+          const activeKey = slot.keyInfo?.key;
+          const decrypted = await decryptChapter(data.content, data, activeKey);
+          await this.deviceManager.reportSlotSuccess(slot);
+          return this._formatChapterResult(data, decrypted, format, origin);
+        } catch (err) {
+          lastError = err instanceof Error ? err : new Error(String(err));
+          if (!refreshedKeyIds.has(devId)) {
+            refreshedKeyIds.add(devId);
+            try {
+              const refreshed = await this.deviceManager.refreshSlotKey(slot);
+              const decrypted = await decryptChapter(data.content, data, refreshed?.key);
+              await this.deviceManager.reportSlotSuccess(slot);
+              return this._formatChapterResult(data, decrypted, format, origin);
+            } catch (retryErr) {
+              lastError = retryErr instanceof Error ? retryErr : new Error(String(retryErr));
+            }
+          }
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          triedIds.push(devId);
+        }
+      } finally {
+        this.deviceManager.releaseSlot(slot);
       }
-      return this.getChapter(itemId, { format, origin }, _retry + 1);
     }
 
-    const activeKey = this.deviceManager.keyInfo?.key;
-    const decrypted = await decryptChapter(data.content, data, activeKey);
-    return this._formatChapterResult(data, decrypted, format, origin);
+    throw lastError || new Error(`获取章节正文失败: ${itemId}`);
   }
 
-  async getChapters(itemIds, { bookId = "0", format = "raw", origin = "" } = {}, _retry = 0) {
+  async getChapters(itemIds, { bookId = "0", format = "raw", origin = "" } = {}, _retry = 0, _excludeIds = []) {
     const ids = (Array.isArray(itemIds) ? itemIds : String(itemIds).split(","))
       .map((s) => s.trim())
       .filter(Boolean);
@@ -946,60 +1098,116 @@ export class FanqieClient {
       throw new Error("单次批量请求最多支持 30 个 item_id");
     }
 
-    const keyInfo = await this.deviceManager.ensureKeyinfo();
-    const resJson = await this.appGetJson("/reader/batch_full/v", {
-      item_ids: ids.join(","),
-      book_id: String(bookId),
-      novel_text_type: "1",
-      req_type: "1",
+    const slot = await this.deviceManager.acquireSlot({
+      excludeIds: _excludeIds,
+      allowAutoExpand: true,
     });
-
-    const raw = resJson?.data;
-    const entries =
-      raw && typeof raw === "object"
-        ? Array.isArray(raw)
-          ? raw.map((it) => [String(it?.item_id ?? it?.novel_data?.item_id ?? ""), it])
-          : Object.entries(raw)
-        : [];
-
-    if (entries.length === 0) {
-      throw new Error(`批量获取章节失败: ${JSON.stringify(resJson).slice(0, 200)}`);
+    if (!slot) {
+      throw new Error("批量获取章节失败: 当前无可用设备");
     }
 
-    const localKeyver = Number(keyInfo?.keyver);
-    const expired = entries.filter(([, item]) =>
-      item?.code === 0 || item?.code === undefined
-        ? item?.content === "Invalid" ||
-          (item?.key_version !== undefined && Number(item.key_version) !== localKeyver)
-        : false
-    );
+    const devId = slot.device.device_id;
+    let retrySameSlot = false;
+    let failOverToNextSlot = false;
+    let lastError = null;
 
-    if (expired.length > 0 && _retry < 2) {
-      await this.deviceManager.refreshKey();
-      await sleep(500);
-      return this.getChapters(ids, { bookId, format, origin }, _retry + 1);
-    }
-
-    const activeKey = this.deviceManager.keyInfo?.key;
-    const results = {};
-    for (const [id, item] of entries) {
-      if (!id) continue;
-      if (item?.code !== undefined && item.code !== 0) {
-        results[id] = { ...item, item_id: id, error: `code ${item.code}` };
-        continue;
-      }
-      if (!item?.content || item.content === "Invalid") {
-        results[id] = { ...item, item_id: id, error: "Invalid content" };
-        continue;
-      }
+    try {
+      const keyInfo = await this.deviceManager.ensureSlotKeyinfo(slot);
+      let resJson;
       try {
-        const decrypted = await decryptChapter(item.content, item, activeKey);
-        results[id] = this._formatChapterResult({ ...item, item_id: id }, decrypted, format, origin);
-      } catch (e) {
-        results[id] = { ...item, item_id: id, error: String(e?.message || e) };
+        resJson = await this.appGetJson(
+          "/reader/batch_full/v",
+          {
+            item_ids: ids.join(","),
+            book_id: String(bookId),
+            novel_text_type: "1",
+            req_type: "1",
+          },
+          {},
+          { slot }
+        );
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err));
+        await this.deviceManager.reportSlotFailure(slot, lastError.message);
+        if (_retry < 2) {
+          failOverToNextSlot = true;
+        } else {
+          throw lastError;
+        }
       }
+
+      if (!failOverToNextSlot) {
+        const raw = resJson?.data;
+        const entries =
+          raw && typeof raw === "object"
+            ? Array.isArray(raw)
+              ? raw.map((it) => [String(it?.item_id ?? it?.novel_data?.item_id ?? ""), it])
+              : Object.entries(raw)
+            : [];
+
+        if (entries.length === 0) {
+          lastError = new Error(`批量获取章节失败: ${JSON.stringify(resJson).slice(0, 200)}`);
+          await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          if (_retry < 2) {
+            failOverToNextSlot = true;
+          } else {
+            throw lastError;
+          }
+        } else {
+          const localKeyver = Number(keyInfo?.keyver);
+          const expired = entries.filter(([, item]) =>
+            item?.code === 0 || item?.code === undefined
+              ? item?.content === "Invalid" ||
+                (item?.key_version !== undefined && Number(item.key_version) !== localKeyver)
+              : false
+          );
+
+          if (expired.length > 0 && _retry < 2) {
+            await this.deviceManager.refreshSlotKey(slot);
+            retrySameSlot = true;
+          } else {
+            const activeKey = slot.keyInfo?.key;
+            const results = {};
+            let okCount = 0;
+            for (const [id, item] of entries) {
+              if (!id) continue;
+              if (item?.code !== undefined && item.code !== 0) {
+                results[id] = { ...item, item_id: id, error: `code ${item.code}` };
+                continue;
+              }
+              if (!item?.content || item.content === "Invalid") {
+                results[id] = { ...item, item_id: id, error: "Invalid content" };
+                continue;
+              }
+              try {
+                const decrypted = await decryptChapter(item.content, item, activeKey);
+                results[id] = this._formatChapterResult({ ...item, item_id: id }, decrypted, format, origin);
+                okCount++;
+              } catch (e) {
+                results[id] = { ...item, item_id: id, error: String(e?.message || e) };
+              }
+            }
+            if (okCount > 0) {
+              await this.deviceManager.reportSlotSuccess(slot);
+            } else {
+              await this.deviceManager.reportSlotFailure(slot, "批量章节全部解密失败或返回空内容");
+            }
+            return results;
+          }
+        }
+      }
+    } finally {
+      this.deviceManager.releaseSlot(slot);
     }
-    return results;
+
+    if (retrySameSlot) {
+      await sleep(300);
+      return this.getChapters(ids, { bookId, format, origin }, _retry + 1, _excludeIds);
+    }
+    if (failOverToNextSlot) {
+      return this.getChapters(ids, { bookId, format, origin }, _retry + 1, [..._excludeIds, devId]);
+    }
+    throw lastError || new Error("批量获取章节失败");
   }
 
   async getChapterInfos(itemIds) {

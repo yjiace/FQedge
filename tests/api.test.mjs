@@ -1094,3 +1094,178 @@ test("cenc & router HLS fMP4: parseMp4ForHls, decrypted seg.mp4 via Range, and /
   assert.equal(seg0Res.status, 200);
   assert.ok(upstreamRangeCount >= 2);
 });
+
+test("device pool: sticky primary, concurrency spread, failure cooldown failover, revoke & Legado non-JSON guard", async () => {
+  const kvStore = new Map();
+  const mockKV = {
+    async get(k) { return kvStore.get(k) ?? null; },
+    async put(k, v) { kvStore.set(k, v); },
+    async delete(k) { kvStore.delete(k); },
+  };
+
+  let regSeq = 0;
+  const deviceKeyMap = new Map();
+  const observedChapterDeviceIds = [];
+  let failDeviceId = null;
+  let failMode = "empty"; // "empty" | "empty_content" | "biz_err"
+  let holdFirstDetailResolve = null;
+  let holdFirstDetailStarted = null;
+  let detailCallCount = 0;
+  const detailDeviceIds = [];
+
+  const chapterHtml = "<article><h1>第260章</h1><p>设备池容灾正文</p></article>";
+  const chapterGz = new Uint8Array(await gzip(chapterHtml));
+
+  const mockFetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/device_register")) {
+      regSeq++;
+      const devId = `700000000000000${regSeq}`;
+      const instId = `800000000000000${regSeq}`;
+      return new Response(JSON.stringify({
+        device_id: Number(devId),
+        device_id_str: devId,
+        install_id_str: instId,
+      }));
+    }
+    if (u.pathname.includes("/privilege/add")) {
+      return new Response(JSON.stringify({ code: 0, data: { expire_time: "2099-12-31" } }));
+    }
+    if (u.pathname.includes("/crypt/registerkey")) {
+      const devId = u.searchParams.get("device_id");
+      const keyFill = (0x30 + parseInt(devId.slice(-1), 10)) & 0xff;
+      const rawKey = new Uint8Array(16).fill(keyFill);
+      deviceKeyMap.set(devId, rawKey);
+      const encKey = await encryptAesCbc(SHARED_KEY, new Uint8Array(16).fill(0x21), rawKey);
+      return new Response(JSON.stringify({ code: 0, data: { key: encKey, keyver: 1 } }));
+    }
+    if (u.pathname.includes("/bookapi/detail/v")) {
+      const devId = u.searchParams.get("device_id");
+      detailDeviceIds.push(devId);
+      detailCallCount++;
+      if (detailCallCount === 1 && holdFirstDetailResolve === null && holdFirstDetailStarted) {
+        holdFirstDetailStarted();
+        await new Promise((r) => { holdFirstDetailResolve = r; });
+      }
+      return new Response(JSON.stringify({
+        code: 0,
+        data: { book_id: "123", book_name: "池化测试书", author: "测试", creation_status: "1" },
+      }));
+    }
+    if (u.pathname.includes("/reader/full/v")) {
+      const devId = u.searchParams.get("device_id");
+      observedChapterDeviceIds.push(devId);
+      if (failDeviceId === "ALL") {
+        return new Response(JSON.stringify({ code: 10009, message: "风控拦截测试", data: {} }));
+      }
+      if (failDeviceId && devId === failDeviceId) {
+        if (failMode === "empty") return new Response("", { status: 200 });
+        if (failMode === "empty_content") {
+          return new Response(JSON.stringify({ code: 0, data: { item_id: "555", content: "" } }));
+        }
+      }
+      const keyBytes = deviceKeyMap.get(devId);
+      const encChap = await encryptAesCbc(keyBytes.buffer, new Uint8Array(16).fill(0x44), chapterGz);
+      return new Response(JSON.stringify({
+        code: 0,
+        data: {
+          item_id: "555",
+          key_version: 1,
+          compress_status: 1,
+          content: encChap,
+          novel_data: { title: "第260章", book_id: "123" },
+        },
+      }));
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const env = { FQ_KV: mockKV, FQ_DEVICE_POOL_SIZE: "3", FQ_DEVICE_COOLDOWN_MS: "60000" };
+  const dm = new DeviceManager(env, mockFetch);
+  const client = new FanqieClient(env, mockFetch, dm);
+  const opts = { deviceManager: dm, client, fetch: mockFetch };
+
+  // 1. Add 2 devices into pool via POST /api/device/add
+  const addRes = await handleRequest(new Request("https://fq.example.com/api/device/add?count=2", { method: "POST" }), env, opts);
+  const addJson = await addRes.json();
+  assert.equal(addJson.code, 0);
+  assert.equal(addJson.data.added_device_ids.length, 2);
+  assert.equal(addJson.data.pool.total, 2);
+  assert.equal(addJson.data.pool.healthy, 2);
+  assert.ok(kvStore.has("fq:device_pool:v2"));
+  const [dev1, dev2] = addJson.data.devices.map((d) => d.device_id);
+  assert.equal(addJson.data.device_id, dev1);
+
+  // 2. Sticky primary: two sequential chapter requests stay on primary (dev1)
+  const c1 = await (await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts)).json();
+  const c2 = await (await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts)).json();
+  assert.equal(c1.code, 0);
+  assert.equal(c2.code, 0);
+  assert.equal(c1.data.text, "设备池容灾正文");
+  assert.deepEqual(observedChapterDeviceIds.slice(-2), [dev1, dev1]);
+
+  // 3. Concurrency spread: two concurrent detail requests dispatch to dev1 and dev2
+  let firstStartedResolve;
+  const firstStarted = new Promise((r) => { firstStartedResolve = r; });
+  holdFirstDetailStarted = firstStartedResolve;
+  const p1 = handleRequest(new Request("https://fq.example.com/api/book/info?book_id=123"), env, opts);
+  await firstStarted;
+  const p2 = handleRequest(new Request("https://fq.example.com/api/book/info?book_id=123"), env, opts);
+  const res2 = await p2;
+  assert.equal(res2.status, 200);
+  holdFirstDetailResolve();
+  const res1 = await p1;
+  assert.equal(res1.status, 200);
+  assert.deepEqual(detailDeviceIds, [dev1, dev2]);
+
+  // 4. Failure cooldown & seamless failover on empty HTTP 200 response (using dev2's bound AES key!)
+  failDeviceId = dev1;
+  failMode = "empty";
+  const failoverRes = await (await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts)).json();
+  assert.equal(failoverRes.code, 0);
+  assert.equal(failoverRes.data.text, "设备池容灾正文");
+
+  const infoAfterFail = await (await handleRequest(new Request("https://fq.example.com/api/device/info"), env, opts)).json();
+  const dev1Info = infoAfterFail.data.devices.find((d) => d.device_id === dev1);
+  assert.equal(dev1Info.status, "cooldown");
+  assert.ok(dev1Info.cooldown_remaining_ms > 0);
+  assert.equal(infoAfterFail.data.device_id, dev2); // Primary promoted to healthy dev2
+
+  // 5. Recover dev1 & switch primary back, then test empty-content failover
+  await handleRequest(new Request(`https://fq.example.com/api/device/primary?device_id=${dev1}`, { method: "POST" }), env, opts);
+  failDeviceId = dev1;
+  failMode = "empty_content";
+  const failoverEmptyContent = await (await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts)).json();
+  assert.equal(failoverEmptyContent.code, 0);
+  assert.equal(failoverEmptyContent.data.text, "设备池容灾正文");
+
+  // 6. When all slots return business error code, surface real upstream message instead of "Invalid encrypted chapter"
+  await handleRequest(new Request("https://fq.example.com/api/device/recover", { method: "POST" }), env, opts);
+  failDeviceId = "ALL";
+  const bizErrRes = await handleRequest(new Request("https://fq.example.com/api/chapter/content?item_id=555&format=text"), env, opts);
+  assert.equal(bizErrRes.status, 502);
+  const bizErrJson = await bizErrRes.json();
+  assert.match(bizErrJson.message, /code=10009.*风控拦截测试/);
+
+  // 7. Single device revoke promotes remaining device; revoke all wipes KV cleanly
+  failDeviceId = null;
+  const removeOne = await (await handleRequest(new Request(`https://fq.example.com/api/device/remove?device_id=${dev2}`, { method: "POST" }), env, opts)).json();
+  assert.equal(removeOne.code, 0);
+  assert.equal(removeOne.data.devices.some((d) => d.device_id === dev2), false);
+
+  const removeAll = await (await handleRequest(new Request("https://fq.example.com/api/device?all=1", { method: "DELETE" }), env, opts)).json();
+  assert.equal(removeAll.code, 0);
+  assert.equal(removeAll.data.initialized, false);
+  assert.equal(removeAll.data.devices.length, 0);
+  assert.equal(kvStore.has("fq:device_pool:v2"), false);
+  assert.equal(kvStore.has("fq:device:v1"), false);
+  assert.equal(kvStore.has("fq:keyinfo:v1"), false);
+
+  // 8. Legado ruleContent non-JSON guard turns "Error 502..." into clear Chinese message (no SyntaxError)
+  const legadoSrcs = await (await handleRequest(new Request("https://fq.example.com/api/legado.json"), env, opts)).json();
+  const contentJs = /^<js>([\s\S]*)<\/js>$/.exec(legadoSrcs[0].ruleContent.content)[1];
+  assert.throws(
+    () => vm.runInNewContext(contentJs, { result: "Error 502 Bad Gateway from EdgeOne" }),
+    /接口返回非JSON响应.*Error 502 Bad Gateway/
+  );
+});

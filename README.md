@@ -189,17 +189,12 @@ edgeone pages deploy
 3. **注册正文解密密钥（`registerKey`）**：将 `device_id` 转为 16 字节小端序，使用内置 `SHARED_KEY` 进行 AES-CBC 加密并 Gzip 压缩后提交至 `/reading/crypt/registerkey`，再用 `SHARED_KEY` 解密服务端下发的专属密钥与 `keyver`。
 4. **回写持久化**：将设备与密钥异步写入 `FQ_KV`（`fq:device:v1`、`fq:keyinfo:v1`）。
 
-#### 失效自动重置与防死循环熔断
+#### 多设备池调度策略（粘性主用 + 并发分摊 + 异常冷却）
 
-- **触发条件**：当 `appGetJson()` 请求上游返回**空响应体**时，判定当前设备已被服务端作废。
-- **自动替换**：调用 `replaceDevice(false)` 删除旧密钥、重新执行 `provisionDevice()` 换取新硬件，随后自动重试当前请求 1 次。
-- **熔断保护（`unverified` 标志）**：
-  - 刚替换完设备后置 `unverified = true`；只有在新设备成功收到非空响应调用 `markHealthy()` 后才会清零。
-  - 如果刚换完新设备紧接着又收到空响应，将不再无限重注册（避免短时间刷爆注册接口），直接返回错误提示上游网络异常。
-  - 若使用环境变量手动固定设备，自动替换会被跳过，防止覆盖用户配置（仅手动调用 `POST /api/device/refresh` 强制刷新时生效）。
-- **并发防惊群（Inflight 去重）**：`ensureDevice()`、`replaceDevice()`、`refreshKey()` 均共享进行中的 `Promise`，高并发冷启动时同一 Isolate 仅发起 1 次上游注册请求。
-
-> **当前限制提示**：目前同一时间仅维护 **1 个活跃设备**（单设备 + 失效自动重置模式），尚未内置多设备池并发轮询。若面临极高并发触发单设备频控，可通过定时调用 `POST /api/device/refresh` 主动轮换，或扩展为多设备池架构。
+- **粘性主用（Sticky Primary）**：单读者连续顺读时优先复用当前主用设备，保持自然连续阅读序列；达到粘性窗口上限（默认 `10 分钟` 或 `80 次请求`，可通过 `FQ_DEVICE_STICKY_MS` / `FQ_DEVICE_STICKY_REQUESTS` 调整）后再平滑切换到池内另一台健康设备。
+- **并发分摊（Concurrency Spread）**：当主用设备已有在途请求（`inflight > 0`，如阅读 App 预加载或多人同时请求）时，自动把并发请求分摊到池内其他空闲/低负载健康设备；若池子未满上限（默认 `FQ_DEVICE_POOL_SIZE=4`）且满足全局注册冷却间隔（`FQ_DEVICE_REGISTER_COOLDOWN_MS=15000`），会自动懒扩容新增 1 台设备入池。
+- **异常冷却与无感容灾（Failure Cooldown）**：单设备收到空响应、空密文或业务错误码时，不再永久锁死熔断，而是进入指数退避冷却（`60s → 120s → 240s → 300s`，可通过 `FQ_DEVICE_COOLDOWN_MS` 配置），同时将主用自动晋升为池内健康设备并立即切换槽位重试当前请求。每台设备与自己的 `keyInfo` 强绑定存储于 `FQ_KV`（`fq:device_pool:v2`）。
+- **设备注销与生命周期控制**：支持通过控制台或接口单台刷新替换（`POST /api/device/refresh?device_id=...`）、单台注销移除（`POST /api/device/remove?device_id=...`）与清空全池注销（`DELETE /api/device?all=1`），彻底清除内存与 KV 中的虚拟硬件指纹及解密密钥。
 
 ---
 

@@ -242,6 +242,102 @@
     }
     .copy-mini:hover { color: var(--text); border-color: var(--accent); }
 
+    /* Device Pool Grid */
+    .pool-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .pool-card {
+      background: var(--code-bg);
+      border: 1px solid var(--border-soft);
+      border-radius: 12px;
+      padding: 12px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      cursor: pointer;
+      transition: border-color 0.15s, background 0.15s, box-shadow 0.15s;
+    }
+    .pool-card:hover {
+      border-color: rgba(148, 163, 184, 0.45);
+      background: rgba(15, 23, 42, 0.85);
+    }
+    .pool-card.selected {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 1px rgba(255, 95, 0, 0.35);
+    }
+    .pool-card.cooldown {
+      border-color: rgba(245, 158, 11, 0.4);
+    }
+    .pool-card.degraded {
+      border-color: rgba(239, 68, 68, 0.45);
+    }
+    .pool-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pool-card-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #f8fafc;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pool-meta {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px 10px;
+      font-size: 11px;
+    }
+    .pool-meta-item {
+      display: flex;
+      flex-direction: column;
+      gap: 1px;
+      min-width: 0;
+    }
+    .pool-meta-k { color: var(--muted); }
+    .pool-meta-v {
+      font-family: var(--mono);
+      color: #e2e8f0;
+      word-break: break-all;
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .pool-err {
+      font-size: 11px;
+      color: #fca5a5;
+      background: rgba(239, 68, 68, 0.12);
+      border: 1px solid rgba(239, 68, 68, 0.28);
+      border-radius: 6px;
+      padding: 5px 8px;
+      word-break: break-word;
+    }
+    .pool-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid var(--border-soft);
+    }
+    .pool-empty {
+      background: var(--code-bg);
+      border: 1px dashed var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      text-align: center;
+      color: var(--muted);
+      font-size: 13px;
+      margin-bottom: 14px;
+    }
+
     /* Fingerprint Box */
     .fp-section {
       background: var(--code-bg);
@@ -686,52 +782,59 @@
       </div>
     </header>
 
-    <!-- Device & Fingerprint Panel -->
+    <!-- Device Pool & Fingerprint Panel -->
     <section class="card" id="deviceCard">
       <div class="card-head">
         <h2 class="card-title">
-          当前注册设备与硬件指纹
+          虚拟设备池与硬件指纹
           <span class="pill" id="deviceSourceBadge">未加载</span>
+          <span class="pill orange" id="poolCountBadge">池: 0/4</span>
           <span class="pill" id="kvBadge">KV: -</span>
         </h2>
         <div class="btn-group">
           <button class="btn btn-secondary btn-sm" id="btnRefreshInfo">刷新状态</button>
-          <button class="btn btn-secondary btn-sm" id="btnInitDevice">初始化 / 注册设备</button>
-          <button class="btn btn-danger btn-sm" id="btnResetDevice">手动重置设备</button>
+          <button class="btn btn-primary btn-sm" id="btnAddDevice">+ 新增设备入池</button>
+          <button class="btn btn-secondary btn-sm" id="btnRecoverAll" style="display:none;">解除全部冷却</button>
+          <button class="btn btn-secondary btn-sm" id="btnResetDevice">手动重置设备</button>
+          <button class="btn btn-danger btn-sm" id="btnClearPool">注销全部设备</button>
         </div>
       </div>
 
       <div class="kpi-grid" id="deviceKpis">
         <div class="kpi">
-          <div class="kpi-label">Device ID</div>
-          <div class="kpi-val" id="kpiDeviceId">-</div>
+          <div class="kpi-label">设备池状态（可用 / 冷却 / 上限）</div>
+          <div class="kpi-val" id="kpiPoolHealth">-</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">Install ID</div>
-          <div class="kpi-val" id="kpiInstallId">-</div>
+          <div class="kpi-label">调度策略</div>
+          <div class="kpi-val" id="kpiStrategy">粘性主用 · 并发分摊 · 异常冷却</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">解密密钥状态 / keyver</div>
-          <div class="kpi-val" id="kpiKey">-</div>
+          <div class="kpi-label">当前主用设备</div>
+          <div class="kpi-val" id="kpiPrimaryModel">-</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">特权过期时间</div>
-          <div class="kpi-val" id="kpiVip">-</div>
+          <div class="kpi-label">主用粘性窗口（请求 / 剩余时间）</div>
+          <div class="kpi-val" id="kpiStickyWindow">-</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">品牌 / 机型</div>
-          <div class="kpi-val" id="kpiModel">-</div>
+          <div class="kpi-label">池内累计请求（成功 / 失败）</div>
+          <div class="kpi-val" id="kpiPoolStats">-</div>
         </div>
         <div class="kpi">
-          <div class="kpi-label">注册时间</div>
-          <div class="kpi-val" id="kpiRegTime">-</div>
+          <div class="kpi-label">主用密钥 / 特权到期</div>
+          <div class="kpi-val" id="kpiKeyVip">-</div>
         </div>
+      </div>
+
+      <div id="devicePoolWrap">
+        <div class="pool-empty">正在加载设备池状态…</div>
       </div>
 
       <div class="fp-section">
         <div class="fp-head">
-          <span>硬件指纹详情（用于设备注册与协议签名）</span>
-          <span class="sub" id="fpHint">点击“初始化 / 注册设备”或“手动重置设备”可生成全新随机指纹</span>
+          <span id="fpTitle">硬件指纹详情（点击上方任意设备卡片可切换查看）</span>
+          <span class="sub" id="fpHint">点击“+ 新增设备入池”可扩展多设备并发容灾，“注销移除”将彻底清除内存与 KV 缓存</span>
         </div>
         <div class="fp-grid" id="fingerprintGrid">
           <div class="sub">正在加载设备与指纹信息…</div>
@@ -981,7 +1084,7 @@
       }
     }
 
-    // -------------------- Device & Fingerprint Panel --------------------
+    // -------------------- Device Pool & Fingerprint Panel --------------------
     const SOURCE_LABELS = {
       auto_registered: { text: "自动注册", cls: "ok" },
       env: { text: "环境变量固定", cls: "orange" },
@@ -989,69 +1092,61 @@
       none: { text: "尚未初始化", cls: "" },
     };
 
-    function renderCopyable(el, value, fallback = "-") {
-      if (!value) {
-        el.textContent = fallback;
-        return;
-      }
-      el.innerHTML = `<span>${escapeHtml(value)}</span><button class="copy-mini" type="button">复制</button>`;
-      el.querySelector("button").addEventListener("click", () => copyText(value));
+    const SLOT_STATE_LABELS = {
+      primary: { text: "主用中", cls: "orange" },
+      healthy: { text: "待命可用", cls: "ok" },
+      cooldown: { text: "异常冷却", cls: "warn" },
+      degraded: { text: "异常降级", cls: "err" },
+      fallback: { text: "兜底设备", cls: "warn" },
+    };
+
+    let lastDeviceData = null;
+    let selectedDeviceId = null;
+
+    function fmtDuration(ms) {
+      const sec = Math.max(0, Math.ceil((Number(ms) || 0) / 1000));
+      if (sec <= 0) return "0s";
+      if (sec < 60) return `${sec}s`;
+      const m = Math.floor(sec / 60);
+      const s = sec % 60;
+      return s > 0 ? `${m}m${s}s` : `${m}m`;
     }
 
-    function renderDeviceStatus(dev) {
-      const badge = document.getElementById("deviceSourceBadge");
-      const kvBadge = document.getElementById("kvBadge");
-      const src = SOURCE_LABELS[dev?.source] || SOURCE_LABELS.none;
-      badge.className = `pill ${src.cls}`;
-      badge.innerHTML = `<span class="dot"></span>${src.text}`;
-
-      kvBadge.className = `pill ${dev?.kv_enabled ? "ok" : "warn"}`;
-      kvBadge.textContent = dev?.kv_enabled ? "KV: 已绑定 (FQ_KV)" : "KV: 未绑定 (内存模式)";
-
-      renderCopyable(document.getElementById("kpiDeviceId"), dev?.device_id || dev?.device_id_masked, "未初始化");
-      renderCopyable(document.getElementById("kpiInstallId"), dev?.install_id || dev?.install_id_masked, "未初始化");
-
-      const keyEl = document.getElementById("kpiKey");
-      if (dev?.has_key) {
-        keyEl.innerHTML = `<span style="color:#4ade80">已就绪</span><span style="color:var(--muted)">v${escapeHtml(dev.keyver ?? "?")}</span>`;
-      } else {
-        keyEl.innerHTML = `<span style="color:#fbbf24">未加载 / 按需获取</span>`;
-      }
-
-      document.getElementById("kpiVip").textContent = dev?.vip_expire_time || "-";
-      document.getElementById("kpiModel").textContent =
-        dev?.device_brand || dev?.device_type
-          ? `${dev.device_brand || "-"} / ${dev.device_type || "-"}`
-          : "-";
-      document.getElementById("kpiRegTime").textContent = fmtTime(dev?.registered_at);
-
+    function renderFingerprint(slot, fallbackDev) {
+      const fpTitle = document.getElementById("fpTitle");
       const fpGrid = document.getElementById("fingerprintGrid");
       const fpHint = document.getElementById("fpHint");
-      const fp = dev?.fingerprint;
+      const target = slot || fallbackDev;
 
-      if (!dev?.initialized) {
-        fpHint.textContent = "当前尚未注册设备，点击上方“初始化 / 注册设备”或运行接口测试将自动注册";
-        fpGrid.innerHTML = `<div class="sub">暂无已注册设备。首次调用上游接口或点击“初始化 / 注册设备”后将在此展示完整虚拟硬件指纹。</div>`;
+      if (!target || (!target.device_id && !target.device_id_masked && !fallbackDev?.initialized)) {
+        fpTitle.textContent = "硬件指纹详情";
+        fpHint.textContent = "当前设备池为空，点击“+ 新增设备入池”或调用任意上游接口将自动注册";
+        fpGrid.innerHTML = `<div class="sub">暂无已注册设备。注销设备后，内存与 KV 中的虚拟硬件和密钥已清空。</div>`;
         return;
       }
 
+      const idLabel = target.device_id || target.device_id_masked || "-";
+      const modelLabel = `${target.device_brand || "-"} ${target.device_type || ""}`.trim();
+      fpTitle.textContent = `硬件指纹详情 · ${modelLabel} (${idLabel})${target.is_primary ? " [主用]" : ""}`;
+
+      const fp = target.fingerprint;
       if (!fp) {
         fpHint.textContent =
-          dev.source === "env"
+          target.source === "env"
             ? "当前使用环境变量手动固定设备（不含随机注册指纹）"
-            : dev.source === "default_fallback"
-              ? "当前处于内置默认兜底设备，可点击“手动重置设备”尝试重新注册"
-              : "缓存设备未记录完整指纹，点击“手动重置设备”可生成完整硬件指纹";
+            : target.source === "default_fallback"
+              ? "当前处于内置默认兜底设备，可点击“手动重置设备”重新注册"
+              : "若已开启 API Key 鉴权，请在右上角填入 FQ_API_KEY 查看完整指纹";
         fpGrid.innerHTML = `
-          <div class="fp-item"><span class="fp-k">设备型号 (device_type)</span><span class="fp-v">${escapeHtml(dev.device_type || "-")}</span></div>
-          <div class="fp-item"><span class="fp-k">设备品牌 (device_brand)</span><span class="fp-v">${escapeHtml(dev.device_brand || "-")}</span></div>
+          <div class="fp-item"><span class="fp-k">设备型号 (device_type)</span><span class="fp-v">${escapeHtml(target.device_type || "-")}</span></div>
+          <div class="fp-item"><span class="fp-k">设备品牌 (device_brand)</span><span class="fp-v">${escapeHtml(target.device_brand || "-")}</span></div>
           <div class="fp-item"><span class="fp-k">客户端版本</span><span class="fp-v">com.dragon.read / 7.0.1.32 (70132)</span></div>
           <div class="fp-item"><span class="fp-k">应用 ID / 渠道</span><span class="fp-v">aid=1967 / channel=43536163a</span></div>
         `;
         return;
       }
 
-      fpHint.textContent = `注册于 ${fmtTime(dev.registered_at)} · 每次手动重置都会重新生成全新随机硬件指纹`;
+      fpHint.textContent = `注册于 ${fmtTime(target.registered_at)} · 每台设备独立绑定专属解密密钥与硬件指纹`;
       const fields = [
         ["品牌 / 制造商", `${fp.device_brand || "-"} / ${fp.device_manufacturer || "-"}`],
         ["设备型号 (device_model)", fp.device_model || "-"],
@@ -1077,6 +1172,248 @@
         .join("");
     }
 
+    async function callDeviceAction(url, { method = "POST", body, okMsg, btn } = {}) {
+      const oldText = btn ? btn.textContent : "";
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "处理中…";
+      }
+      try {
+        const headers = getAuthHeaders(body ? { "Content-Type": "application/json" } : {});
+        const res = await fetch(url, {
+          method,
+          headers,
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        const json = await res.json();
+        if (res.ok && json.code === 0) {
+          renderDeviceStatus(json.data);
+          showToast(typeof okMsg === "function" ? okMsg(json.data) : okMsg || "操作成功");
+          return json.data;
+        }
+        showToast(`操作失败：${json.message || "HTTP " + res.status}`);
+        return null;
+      } catch (err) {
+        showToast(`请求异常：${err.message || err}`);
+        return null;
+      } finally {
+        if (btn) {
+          btn.textContent = oldText;
+          btn.disabled = false;
+        }
+      }
+    }
+
+    function renderDeviceStatus(dev) {
+      lastDeviceData = dev || {};
+      const pool = dev?.pool || {};
+      const devices = Array.isArray(dev?.devices) ? dev.devices : [];
+      const isEnvPinned = dev?.source === "env";
+
+      const badge = document.getElementById("deviceSourceBadge");
+      const kvBadge = document.getElementById("kvBadge");
+      const poolCountBadge = document.getElementById("poolCountBadge");
+      const src = SOURCE_LABELS[dev?.source] || SOURCE_LABELS.none;
+      badge.className = `pill ${src.cls}`;
+      badge.innerHTML = `<span class="dot"></span>${src.text}`;
+
+      const healthy = pool.healthy ?? (dev?.initialized ? 1 : 0);
+      const total = pool.total ?? devices.length;
+      const maxSize = pool.max_size ?? 4;
+      const cooldownCount = (pool.cooldown || 0) + (pool.degraded || 0);
+      poolCountBadge.className = `pill ${healthy > 0 ? "ok" : total > 0 ? "warn" : ""}`;
+      poolCountBadge.textContent = `池: ${healthy}/${total} 可用 (上限 ${maxSize})`;
+
+      kvBadge.className = `pill ${dev?.kv_enabled ? "ok" : "warn"}`;
+      kvBadge.textContent = dev?.kv_enabled ? "KV: 已绑定 (FQ_KV)" : "KV: 未绑定 (内存模式)";
+
+      // Toggle top buttons
+      const btnAdd = document.getElementById("btnAddDevice");
+      const btnRecoverAll = document.getElementById("btnRecoverAll");
+      const btnClearPool = document.getElementById("btnClearPool");
+      btnAdd.disabled = isEnvPinned || total >= maxSize;
+      btnAdd.title = isEnvPinned
+        ? "环境变量固定单设备模式下不可新增"
+        : total >= maxSize
+          ? `设备池已达上限 (${maxSize} 台)`
+          : "注册一台全新虚拟设备并加入设备池";
+      btnRecoverAll.style.display = cooldownCount > 0 ? "inline-flex" : "none";
+      btnClearPool.disabled = isEnvPinned || total === 0;
+
+      // Pool KPIs
+      document.getElementById("kpiPoolHealth").innerHTML =
+        `<span style="color:#4ade80">${healthy} 可用</span><span style="color:var(--muted)">${cooldownCount > 0 ? `${cooldownCount} 冷却` : `上限 ${maxSize}`}</span>`;
+      document.getElementById("kpiStrategy").textContent = pool.strategy_label || "粘性主用 + 并发分摊 + 异常冷却";
+
+      const primarySlot = devices.find((d) => d.is_primary) || devices[0] || null;
+      document.getElementById("kpiPrimaryModel").textContent =
+        dev?.initialized
+          ? `${dev.device_brand || "-"} ${dev.device_type || "-"} (${dev.device_id_masked || "-"})`
+          : "未初始化";
+
+      if (primarySlot) {
+        const maxReq = pool.sticky_max_requests || 80;
+        const usedReq = primarySlot.sticky_requests || 0;
+        const remMs = primarySlot.sticky_remaining_ms || 0;
+        document.getElementById("kpiStickyWindow").innerHTML =
+          `<span>${usedReq}/${maxReq} 次</span><span style="color:var(--muted)">${remMs > 0 ? fmtDuration(remMs) : "待首请求"}</span>`;
+      } else {
+        document.getElementById("kpiStickyWindow").textContent = "-";
+      }
+
+      document.getElementById("kpiPoolStats").innerHTML =
+        `<span style="color:#4ade80">${pool.total_success ?? 0} 成功</span><span style="color:${(pool.total_fail || 0) > 0 ? "#f87171" : "var(--muted)"}">${pool.total_fail ?? 0} 失败</span>`;
+
+      const keyVipEl = document.getElementById("kpiKeyVip");
+      if (dev?.has_key) {
+        keyVipEl.innerHTML = `<span style="color:#4ade80">密钥 v${escapeHtml(dev.keyver ?? "?")}</span><span style="color:var(--muted)">${escapeHtml(dev.vip_expire_time || "-")}</span>`;
+      } else {
+        keyVipEl.innerHTML = `<span style="color:#fbbf24">按需获取</span><span style="color:var(--muted)">${escapeHtml(dev?.vip_expire_time || "-")}</span>`;
+      }
+
+      // Maintain selected device card
+      if (!devices.some((d) => (d.device_id || d.device_id_masked) === selectedDeviceId)) {
+        selectedDeviceId = primarySlot ? (primarySlot.device_id || primarySlot.device_id_masked) : null;
+      }
+
+      // Render Pool Cards
+      const wrap = document.getElementById("devicePoolWrap");
+      if (devices.length === 0) {
+        wrap.innerHTML = `<div class="pool-empty">设备池当前为空（0/${maxSize}）。点击上方「+ 新增设备入池」主动注册，或发起任意接口请求自动懒加载。</div>`;
+        renderFingerprint(null, dev);
+        return;
+      }
+
+      const grid = document.createElement("div");
+      grid.className = "pool-grid";
+
+      for (const slot of devices) {
+        const slotKey = slot.device_id || slot.device_id_masked;
+        const isSelected = slotKey === selectedDeviceId;
+        const stInfo = SLOT_STATE_LABELS[slot.status] || SLOT_STATE_LABELS.healthy;
+        const stLabel =
+          slot.cooldown_remaining_ms > 0
+            ? `${stInfo.text} ${fmtDuration(slot.cooldown_remaining_ms)}`
+            : stInfo.text;
+
+        const card = document.createElement("div");
+        card.className = `pool-card${isSelected ? " selected" : ""}${slot.status === "cooldown" ? " cooldown" : ""}${slot.status === "degraded" ? " degraded" : ""}`;
+        card.innerHTML = `
+          <div class="pool-card-head">
+            <div class="pool-card-title">
+              <span>${escapeHtml(slot.device_brand || "-")} / ${escapeHtml(slot.device_type || "-")}</span>
+            </div>
+            <span class="pill ${stInfo.cls}"><span class="dot"></span>${escapeHtml(stLabel)}</span>
+          </div>
+          <div class="pool-meta">
+            <div class="pool-meta-item">
+              <span class="pool-meta-k">Device ID</span>
+              <span class="pool-meta-v">
+                <span>${escapeHtml(slot.device_id || slot.device_id_masked || "-")}</span>
+                ${slot.device_id ? `<button class="copy-mini" type="button" data-copy="${escapeHtml(slot.device_id)}">复制</button>` : ""}
+              </span>
+            </div>
+            <div class="pool-meta-item">
+              <span class="pool-meta-k">Install ID</span>
+              <span class="pool-meta-v">
+                <span>${escapeHtml(slot.install_id || slot.install_id_masked || "-")}</span>
+                ${slot.install_id ? `<button class="copy-mini" type="button" data-copy="${escapeHtml(slot.install_id)}">复制</button>` : ""}
+              </span>
+            </div>
+            <div class="pool-meta-item">
+              <span class="pool-meta-k">密钥 / 特权</span>
+              <span class="pool-meta-v">${slot.has_key ? `v${escapeHtml(slot.keyver ?? "?")}` : "待获取"} · ${escapeHtml(slot.vip_expire_time || "-")}</span>
+            </div>
+            <div class="pool-meta-item">
+              <span class="pool-meta-k">成功 / 失败 / 并发</span>
+              <span class="pool-meta-v">${slot.total_success || 0} / ${slot.total_fail || 0} / ${slot.inflight || 0}</span>
+            </div>
+          </div>
+          ${slot.last_error ? `<div class="pool-err">最近异常：${escapeHtml(slot.last_error)}</div>` : ""}
+          <div class="pool-actions">
+            ${!slot.is_primary && slot.device_id ? `<button class="btn btn-secondary btn-sm" type="button" data-act="primary">设为主用</button>` : ""}
+            ${(slot.status === "cooldown" || slot.status === "degraded") && slot.device_id ? `<button class="btn btn-secondary btn-sm" type="button" data-act="recover">解除冷却</button>` : ""}
+            ${slot.device_id && slot.source !== "env" ? `<button class="btn btn-secondary btn-sm" type="button" data-act="refresh">刷新替换</button>` : ""}
+            ${slot.device_id && slot.source !== "env" ? `<button class="btn btn-danger btn-sm" type="button" data-act="remove">注销移除</button>` : ""}
+          </div>
+        `;
+
+        card.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          selectedDeviceId = slotKey;
+          renderDeviceStatus(lastDeviceData);
+        });
+
+        card.querySelectorAll("[data-copy]").forEach((b) => {
+          b.addEventListener("click", (e) => {
+            e.stopPropagation();
+            copyText(b.dataset.copy);
+          });
+        });
+
+        const btnPrimary = card.querySelector('[data-act="primary"]');
+        if (btnPrimary) {
+          btnPrimary.addEventListener("click", (e) => {
+            e.stopPropagation();
+            selectedDeviceId = slot.device_id;
+            callDeviceAction(`/api/device/primary?device_id=${encodeURIComponent(slot.device_id)}`, {
+              btn: btnPrimary,
+              okMsg: `已切换 ${slot.device_brand || ""} ${slot.device_type || ""} 为当前主用设备`,
+            });
+          });
+        }
+
+        const btnRecover = card.querySelector('[data-act="recover"]');
+        if (btnRecover) {
+          btnRecover.addEventListener("click", (e) => {
+            e.stopPropagation();
+            callDeviceAction(`/api/device/recover?device_id=${encodeURIComponent(slot.device_id)}`, {
+              btn: btnRecover,
+              okMsg: "已解除该设备的冷却状态",
+            });
+          });
+        }
+
+        const btnRefreshOne = card.querySelector('[data-act="refresh"]');
+        if (btnRefreshOne) {
+          btnRefreshOne.addEventListener("click", (e) => {
+            e.stopPropagation();
+            if (!confirm(`确认刷新替换设备 ${slot.device_brand || ""} ${slot.device_type || ""} (${slot.device_id_masked})？\n将丢弃该设备的旧指纹与密钥，并重新注册一台新设备替换它。`)) {
+              return;
+            }
+            callDeviceAction(`/api/device/refresh?device_id=${encodeURIComponent(slot.device_id)}`, {
+              btn: btnRefreshOne,
+              okMsg: "单台设备已刷新替换完成",
+            });
+          });
+        }
+
+        const btnRemoveOne = card.querySelector('[data-act="remove"]');
+        if (btnRemoveOne) {
+          btnRemoveOne.addEventListener("click", (e) => {
+            e.stopPropagation();
+            const isLast = devices.length <= 1;
+            const tip = isLast
+              ? "这是池内最后一台设备，注销后设备池将清空并删除 KV 缓存（下次请求会自动注册新设备）。确认注销？"
+              : `确认注销并移除设备 ${slot.device_brand || ""} ${slot.device_type || ""} (${slot.device_id_masked})？\n其密钥与指纹将立即从内存与 KV 彻底清除${slot.is_primary ? "，并自动切换其他健康设备为主用" : ""}。`;
+            if (!confirm(tip)) return;
+            callDeviceAction(`/api/device/remove?device_id=${encodeURIComponent(slot.device_id)}`, {
+              btn: btnRemoveOne,
+              okMsg: "设备已注销并从池中移除",
+            });
+          });
+        }
+
+        grid.appendChild(card);
+      }
+
+      wrap.innerHTML = "";
+      wrap.appendChild(grid);
+
+      const selectedSlot = devices.find((d) => (d.device_id || d.device_id_masked) === selectedDeviceId) || primarySlot;
+      renderFingerprint(selectedSlot, dev);
+    }
+
     async function loadDeviceInfo(init = false) {
       const serviceBadge = document.getElementById("serviceBadge");
       try {
@@ -1095,7 +1432,7 @@
         const json = await res.json();
         if (res.status === 401) {
           renderDeviceStatus(healthJson?.data?.device || {});
-          showToast("已开启 API Key 鉴权，请在右上角填写 FQ_API_KEY 查看完整设备信息");
+          showToast("已开启 API Key 鉴权，请在右上角填写 FQ_API_KEY 查看完整设备池与指纹");
           return;
         }
         if (res.ok && json.code === 0) {
@@ -1117,45 +1454,42 @@
       btn.disabled = true;
       await loadDeviceInfo(false);
       btn.disabled = false;
-      showToast("状态已刷新");
+      showToast("设备池状态已刷新");
     });
 
-    document.getElementById("btnInitDevice").addEventListener("click", async (e) => {
-      const btn = e.currentTarget;
-      const old = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "初始化中…";
-      await loadDeviceInfo(true);
-      btn.textContent = old;
-      btn.disabled = false;
+    document.getElementById("btnAddDevice").addEventListener("click", async (e) => {
+      await callDeviceAction("/api/device/add", {
+        btn: e.currentTarget,
+        okMsg: (d) => `新增设备入池成功！当前池内 ${d?.pool?.healthy ?? 0}/${d?.pool?.total ?? 0} 台可用`,
+      });
+    });
+
+    document.getElementById("btnRecoverAll").addEventListener("click", async (e) => {
+      await callDeviceAction("/api/device/recover", {
+        btn: e.currentTarget,
+        okMsg: "已解除池内所有设备的异常冷却状态",
+      });
     });
 
     document.getElementById("btnResetDevice").addEventListener("click", async (e) => {
-      if (!confirm("确认手动重置当前设备？将丢弃旧设备与密钥缓存，并向番茄上游重新注册一套全新虚拟硬件指纹。")) {
+      if (!confirm("确认手动重置当前主用设备？将丢弃当前主设备的旧指纹与密钥，并向番茄上游重新注册一套全新虚拟硬件。")) {
         return;
       }
-      const btn = e.currentTarget;
-      const old = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "正在重置注册…";
-      try {
-        const res = await fetch("/api/device/refresh", {
-          method: "POST",
-          headers: getAuthHeaders(),
-        });
-        const json = await res.json();
-        if (res.ok && json.code === 0) {
-          renderDeviceStatus(json.data);
-          showToast(`重置成功！新设备：${json.data.device_brand || ""} ${json.data.device_type || ""} (${json.data.device_id_masked || ""})`);
-        } else {
-          showToast(`重置失败：${json.message || "HTTP " + res.status}`);
-        }
-      } catch (err) {
-        showToast(`重置异常：${err.message || err}`);
-      } finally {
-        btn.textContent = old;
-        btn.disabled = false;
+      await callDeviceAction("/api/device/refresh", {
+        btn: e.currentTarget,
+        okMsg: (d) => `重置成功！新主用设备：${d?.device_brand || ""} ${d?.device_type || ""} (${d?.device_id_masked || ""})`,
+      });
+    });
+
+    document.getElementById("btnClearPool").addEventListener("click", async (e) => {
+      if (!confirm("确认注销并清空设备池中的全部设备？\n此操作会彻底清除内存与 KV 中的所有设备指纹与解密密钥，下次业务请求或手动新增时将重新注册。")) {
+        return;
       }
+      selectedDeviceId = null;
+      await callDeviceAction("/api/device/remove?all=1", {
+        btn: e.currentTarget,
+        okMsg: "已注销全部设备并清空 KV 缓存",
+      });
     });
 
     // -------------------- Tabs --------------------
@@ -1772,8 +2106,22 @@
 
     // -------------------- Tab 2: Single Endpoint Debugger --------------------
     const SINGLE_ENDPOINTS = [
-      { id: "deviceInfo", method: "GET", path: "/api/device/info", desc: "设备指纹", params: [{ name: "init", label: "若未初始化则注册 (0/1)", value: "1" }] },
-      { id: "deviceRefresh", method: "POST", path: "/api/device/refresh", desc: "重置设备", params: [] },
+      { id: "deviceInfo", method: "GET", path: "/api/device/info", desc: "设备池与指纹", params: [{ name: "init", label: "若未初始化则注册 (0/1)", value: "1" }] },
+      { id: "deviceAdd", method: "POST", path: "/api/device/add", desc: "新增设备入池", params: [{ name: "count", label: "新增数量 (1..3)", value: "1" }] },
+      { id: "deviceRefresh", method: "POST", path: "/api/device/refresh", desc: "重置替换设备", params: [
+        { name: "device_id", label: "指定设备 ID (留空重置主用)", value: "" },
+        { name: "all", label: "重置全部设备池 (0/1)", value: "0" },
+      ]},
+      { id: "devicePrimary", method: "POST", path: "/api/device/primary", desc: "切换主用设备", params: [
+        { name: "device_id", label: "目标设备 ID (device_id)", value: "" },
+      ]},
+      { id: "deviceRecover", method: "POST", path: "/api/device/recover", desc: "解除设备冷却", params: [
+        { name: "device_id", label: "指定设备 ID (留空解除全部)", value: "" },
+      ]},
+      { id: "deviceRemove", method: "POST", path: "/api/device/remove", desc: "注销移除设备", params: [
+        { name: "device_id", label: "要注销的设备 ID", value: "" },
+        { name: "all", label: "注销全部并清空 KV (0/1)", value: "0" },
+      ]},
       { id: "health", method: "GET", path: "/api/health", desc: "健康检查", params: [] },
       { id: "search", method: "GET", path: "/api/search", desc: "关键词搜索", params: [
         { name: "query", label: "关键词 (query)", value: "十日终焉" },
@@ -1881,12 +2229,10 @@
 
     function buildSingleUrl() {
       const u = new URL(activeSingle.path, window.location.origin);
-      if (activeSingle.method === "GET") {
-        singleParamsEl.querySelectorAll("input").forEach((inp) => {
-          const val = inp.value.trim();
-          if (val !== "") u.searchParams.set(inp.dataset.name, val);
-        });
-      }
+      singleParamsEl.querySelectorAll("input").forEach((inp) => {
+        const val = inp.value.trim();
+        if (val !== "") u.searchParams.set(inp.dataset.name, val);
+      });
       return u.toString();
     }
 
@@ -1961,7 +2307,7 @@
           if (ct.includes("application/json")) {
             const parsed = JSON.parse(txt);
             outEl.textContent = JSON.stringify(parsed, null, 2);
-            if ((activeSingle.path === "/api/device/info" || activeSingle.path === "/api/device/refresh") && parsed?.code === 0) {
+            if (activeSingle.path.startsWith("/api/device/") && parsed?.code === 0) {
               renderDeviceStatus(parsed.data);
             }
           } else {

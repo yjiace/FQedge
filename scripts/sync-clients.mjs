@@ -63,10 +63,9 @@ function buildSourceFromTemplate(templateJson, origin = DEFAULT_ORIGIN, apiKey =
         }
       }
       if (src && typeof src.loginUrl === "string") {
-        src.loginUrl = src.loginUrl.replace(
-          "var opt = JSON.stringify({ method: 'POST' });",
-          \`var opt = JSON.stringify({ method: 'POST', headers: { 'X-API-Key': \${JSON.stringify(key)} } });\`
-        );
+        src.loginUrl = src.loginUrl
+          .split("var opt = JSON.stringify({ method: 'POST' });")
+          .join(\`var opt = JSON.stringify({ method: 'POST', headers: { 'X-API-Key': \${JSON.stringify(key)} } });\`);
       }
     }
   }
