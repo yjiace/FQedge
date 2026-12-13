@@ -654,14 +654,14 @@ export class FanqieClient {
       }
     }
 
-    const maxAttempts = Math.max(1, Math.min(3, options.maxAttempts || 2));
+    const maxAttempts = Math.max(1, Math.min(2, options.maxAttempts || 2));
     const triedIds = [];
     let lastError = null;
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const slot = await this.deviceManager.acquireSlot({
         excludeIds: triedIds,
-        allowAutoExpand: true,
+        allowFallback: true,
       });
       if (!slot) break;
       try {
@@ -692,7 +692,7 @@ export class FanqieClient {
   }
 
   async webGetJson(path, query = {}) {
-    const slot = await this.deviceManager.acquireSlot({ allowAutoExpand: false });
+    const slot = await this.deviceManager.acquireSlot({ allowFallback: true });
     if (!slot) {
       return this.appGetJson(path, query);
     }
@@ -950,7 +950,8 @@ export class FanqieClient {
   }
 
   async getChapter(itemId, { format = "raw", origin = "" } = {}) {
-    const maxAttempts = 3;
+    // Keep strictly <= 2 device attempts per invocation so EdgeOne CPU/subrequest limits are never breached
+    const maxAttempts = 2;
     const triedIds = [];
     const refreshedKeyIds = new Set();
     let lastError = null;
@@ -958,7 +959,7 @@ export class FanqieClient {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       const slot = await this.deviceManager.acquireSlot({
         excludeIds: triedIds,
-        allowAutoExpand: true,
+        allowFallback: true,
       });
       if (!slot) break;
 
@@ -974,7 +975,7 @@ export class FanqieClient {
           continue;
         }
 
-        const res = await this._appRequestWithSlot(slot, "/reader/full/v", {
+        let res = await this._appRequestWithSlot(slot, "/reader/full/v", {
           item_id: String(itemId),
           req_type: "1",
         });
@@ -1006,7 +1007,7 @@ export class FanqieClient {
           continue;
         }
 
-        const data = resJson?.data;
+        let data = resJson?.data;
         if (!data || typeof data !== "object") {
           lastError = new Error(`上游接口 /reader/full/v 未返回章节数据 (item_id=${itemId})`);
           await this.deviceManager.reportSlotFailure(slot, lastError.message);
@@ -1028,32 +1029,32 @@ export class FanqieClient {
           data.content === "Invalid" ||
           (data.key_version !== undefined && Number(data.key_version) !== Number(keyInfo?.keyver));
 
-        if (keyMismatch) {
-          if (!refreshedKeyIds.has(devId)) {
-            refreshedKeyIds.add(devId);
-            try {
-              if (data.content === "Invalid") {
-                await this.deviceManager.refreshSlotKey(slot);
-              } else {
-                await this.deviceManager.ensureSlotKeyinfo(slot, parseInt(data.key_version, 10));
-              }
-              continue; // Retry with refreshed key on same slot
-            } catch (err) {
-              lastError = err instanceof Error ? err : new Error(String(err));
-              await this.deviceManager.reportSlotFailure(slot, lastError.message);
-              triedIds.push(devId);
-              continue;
+        if (keyMismatch && !refreshedKeyIds.has(devId)) {
+          refreshedKeyIds.add(devId);
+          try {
+            if (data.content === "Invalid") {
+              keyInfo = await this.deviceManager.refreshSlotKey(slot);
+            } else {
+              keyInfo = await this.deviceManager.ensureSlotKeyinfo(slot, parseInt(data.key_version, 10));
             }
+            // Re-fetch once inline on same verified slot with refreshed key
+            res = await this._appRequestWithSlot(slot, "/reader/full/v", {
+              item_id: String(itemId),
+              req_type: "1",
+            });
+            resJson = res.text ? JSON.parse(res.text) : null;
+            data = resJson?.data;
+          } catch (err) {
+            lastError = err instanceof Error ? err : new Error(String(err));
+            await this.deviceManager.reportSlotFailure(slot, lastError.message);
+            triedIds.push(devId);
+            continue;
           }
-          lastError = new Error(`章节密钥校验持续失败 (item_id=${itemId}, key_version=${data.key_version ?? "-"})`);
-          await this.deviceManager.reportSlotFailure(slot, lastError.message);
-          triedIds.push(devId);
-          continue;
         }
 
-        if (!data.content || typeof data.content !== "string") {
+        if (!data || !data.content || typeof data.content !== "string" || data.content === "Invalid") {
           lastError = new Error(
-            `上游返回空章节密文 (item_id=${itemId}, code=${resJson?.code ?? "-"})`
+            `上游返回空或无效章节密文 (item_id=${itemId}, code=${resJson?.code ?? "-"})`
           );
           await this.deviceManager.reportSlotFailure(slot, lastError.message);
           triedIds.push(devId);
@@ -1100,7 +1101,7 @@ export class FanqieClient {
 
     const slot = await this.deviceManager.acquireSlot({
       excludeIds: _excludeIds,
-      allowAutoExpand: true,
+      allowFallback: true,
     });
     if (!slot) {
       throw new Error("批量获取章节失败: 当前无可用设备");
@@ -1129,7 +1130,7 @@ export class FanqieClient {
       } catch (err) {
         lastError = err instanceof Error ? err : new Error(String(err));
         await this.deviceManager.reportSlotFailure(slot, lastError.message);
-        if (_retry < 2) {
+        if (_retry < 1) {
           failOverToNextSlot = true;
         } else {
           throw lastError;
@@ -1147,8 +1148,11 @@ export class FanqieClient {
 
         if (entries.length === 0) {
           lastError = new Error(`批量获取章节失败: ${JSON.stringify(resJson).slice(0, 200)}`);
-          await this.deviceManager.reportSlotFailure(slot, lastError.message);
-          if (_retry < 2) {
+          // Do not penalize a verified slot for batch_full code=110 (batch endpoint has stricter limits than full/v)
+          if (!(slot.verified && Number(resJson?.code) === 110)) {
+            await this.deviceManager.reportSlotFailure(slot, lastError.message);
+          }
+          if (_retry < 1) {
             failOverToNextSlot = true;
           } else {
             throw lastError;
@@ -1162,7 +1166,7 @@ export class FanqieClient {
               : false
           );
 
-          if (expired.length > 0 && _retry < 2) {
+          if (expired.length > 0 && _retry < 1) {
             await this.deviceManager.refreshSlotKey(slot);
             retrySameSlot = true;
           } else {
@@ -1201,7 +1205,7 @@ export class FanqieClient {
     }
 
     if (retrySameSlot) {
-      await sleep(300);
+      await sleep(200);
       return this.getChapters(ids, { bookId, format, origin }, _retry + 1, _excludeIds);
     }
     if (failOverToNextSlot) {

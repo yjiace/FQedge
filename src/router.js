@@ -63,7 +63,8 @@ export function getApiManifest() {
     endpoints: [
       { method: "GET", path: "/api/health", description: "健康检查与设备状态" },
       { method: "GET", path: "/api/device/info", params: "init=0|1", description: "设备池状态、当前主用设备与全部硬件指纹信息" },
-      { method: "POST", path: "/api/device/add", params: "count=1..3", description: "注册新虚拟设备并加入设备池" },
+      { method: "POST", path: "/api/device/add", params: "count=1..2", description: "注册并经正文接口验活的新虚拟设备加入设备池" },
+      { method: "POST", path: "/api/device/verify", description: "对设备池逐台执行正文接口验活，自动清理失效/空响应设备" },
       { method: "POST", path: "/api/device/refresh", params: "device_id(可选), all=0|1", description: "刷新替换指定设备、当前主用设备或重置整个设备池" },
       { method: "POST", path: "/api/device/primary", params: "device_id", description: "将设备池中的指定设备设为主用（并解除冷却）" },
       { method: "POST", path: "/api/device/recover", params: "device_id(可选)", description: "手动解除指定设备或全部设备的异常冷却状态" },
@@ -547,7 +548,7 @@ export async function handleRequest(request, env = {}, options = {}) {
       return ok(deviceManager.getStatus({ includeDetails: true }));
     }
 
-    // 15b. Add New Device(s) to Pool
+    // 15b. Add New Verified Device(s) to Pool
     if (path === "/api/device/add") {
       if (request.method !== "POST") {
         return fail("请使用 POST 方法新增设备", 405);
@@ -556,6 +557,19 @@ export async function handleRequest(request, env = {}, options = {}) {
       const count = body.count ?? q("count", "1");
       const res = await deviceManager.addDevice({ count });
       return ok({ ...res.status, added_device_ids: res.added_device_ids });
+    }
+
+    // 15b-2. Verify All Pool Devices & Evict Born-Dead Slots
+    if (path === "/api/device/verify") {
+      if (request.method !== "POST") {
+        return fail("请使用 POST 方法验活设备池", 405);
+      }
+      const res = await deviceManager.verifyPool();
+      return ok({
+        ...res.status,
+        verified_device_ids: res.verified_device_ids,
+        removed_device_ids: res.removed_device_ids,
+      });
     }
 
     // 15c. Switch Sticky Primary Device

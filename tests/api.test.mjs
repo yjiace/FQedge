@@ -1104,6 +1104,7 @@ test("device pool: sticky primary, concurrency spread, failure cooldown failover
   };
 
   let regSeq = 0;
+  let bornDeadSeqs = new Set([1]); // Candidate #1 is born-dead (HTTP 200 empty on probe), must be rejected before entering pool!
   const deviceKeyMap = new Map();
   const observedChapterDeviceIds = [];
   let failDeviceId = null;
@@ -1154,22 +1155,33 @@ test("device pool: sticky primary, concurrency spread, failure cooldown failover
     }
     if (u.pathname.includes("/reader/full/v")) {
       const devId = u.searchParams.get("device_id");
-      observedChapterDeviceIds.push(devId);
+      const itemId = u.searchParams.get("item_id");
+      if (bornDeadSeqs.has(parseInt(devId.slice(-1), 10))) {
+        return new Response("", { status: 200 });
+      }
       if (failDeviceId === "ALL") {
         return new Response(JSON.stringify({ code: 10009, message: "风控拦截测试", data: {} }));
       }
       if (failDeviceId && devId === failDeviceId) {
         if (failMode === "empty") return new Response("", { status: 200 });
         if (failMode === "empty_content") {
-          return new Response(JSON.stringify({ code: 0, data: { item_id: "555", content: "" } }));
+          return new Response(JSON.stringify({ code: 0, data: { item_id: itemId, content: "" } }));
         }
       }
+      // Admission probe before registerKey (real Fanqie returns code=0, content="Invalid")
       const keyBytes = deviceKeyMap.get(devId);
+      if (!keyBytes) {
+        return new Response(JSON.stringify({
+          code: 0,
+          data: { item_id: itemId, content: "Invalid", crypt_status: 2 },
+        }));
+      }
+      observedChapterDeviceIds.push(devId);
       const encChap = await encryptAesCbc(keyBytes.buffer, new Uint8Array(16).fill(0x44), chapterGz);
       return new Response(JSON.stringify({
         code: 0,
         data: {
-          item_id: "555",
+          item_id: itemId,
           key_version: 1,
           compress_status: 1,
           content: encChap,
@@ -1185,15 +1197,19 @@ test("device pool: sticky primary, concurrency spread, failure cooldown failover
   const client = new FanqieClient(env, mockFetch, dm);
   const opts = { deviceManager: dm, client, fetch: mockFetch };
 
-  // 1. Add 2 devices into pool via POST /api/device/add
+  // 1. Add 2 verified devices into pool via POST /api/device/add (born-dead candidate #1 must be skipped!)
   const addRes = await handleRequest(new Request("https://fq.example.com/api/device/add?count=2", { method: "POST" }), env, opts);
   const addJson = await addRes.json();
   assert.equal(addJson.code, 0);
   assert.equal(addJson.data.added_device_ids.length, 2);
   assert.equal(addJson.data.pool.total, 2);
   assert.equal(addJson.data.pool.healthy, 2);
+  assert.equal(addJson.data.pool.verified, 2);
   assert.ok(kvStore.has("fq:device_pool:v2"));
   const [dev1, dev2] = addJson.data.devices.map((d) => d.device_id);
+  assert.equal(dev1, "7000000000000002"); // Candidate #1 was born-dead and discarded before registerKey!
+  assert.equal(dev2, "7000000000000003");
+  assert.equal(deviceKeyMap.has("7000000000000001"), false);
   assert.equal(addJson.data.device_id, dev1);
 
   // 2. Sticky primary: two sequential chapter requests stay on primary (dev1)
@@ -1247,12 +1263,17 @@ test("device pool: sticky primary, concurrency spread, failure cooldown failover
   const bizErrJson = await bizErrRes.json();
   assert.match(bizErrJson.message, /code=10009.*风控拦截测试/);
 
-  // 7. Single device revoke promotes remaining device; revoke all wipes KV cleanly
-  failDeviceId = null;
-  const removeOne = await (await handleRequest(new Request(`https://fq.example.com/api/device/remove?device_id=${dev2}`, { method: "POST" }), env, opts)).json();
-  assert.equal(removeOne.code, 0);
-  assert.equal(removeOne.data.devices.some((d) => d.device_id === dev2), false);
+  // 6b. POST /api/device/verify prunes dead device & keeps alive device
+  failDeviceId = dev2;
+  failMode = "empty";
+  const verifyRes = await (await handleRequest(new Request("https://fq.example.com/api/device/verify", { method: "POST" }), env, opts)).json();
+  assert.equal(verifyRes.code, 0);
+  assert.deepEqual(verifyRes.data.verified_device_ids, [dev1]);
+  assert.deepEqual(verifyRes.data.removed_device_ids, [dev2]);
+  assert.equal(verifyRes.data.devices.length, 1);
 
+  // 7. Revoke all wipes KV cleanly
+  failDeviceId = null;
   const removeAll = await (await handleRequest(new Request("https://fq.example.com/api/device?all=1", { method: "DELETE" }), env, opts)).json();
   assert.equal(removeAll.code, 0);
   assert.equal(removeAll.data.initialized, false);

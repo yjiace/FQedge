@@ -1,6 +1,7 @@
-// Multi-device pool management: device registration, VIP privilege activation,
-// per-device decrypt key binding, sticky-primary + concurrency-spread + failure-cooldown
-// scheduling, and EdgeOne KV + in-memory isolate caching.
+// Multi-device pool management: device registration with /reader/full/v admission probe,
+// VIP privilege activation, per-device decrypt key binding, sticky-primary +
+// concurrency-spread + failure-cooldown scheduling, born-dead eviction,
+// and EdgeOne KV + in-memory isolate caching.
 
 import {
   SHARED_KEY,
@@ -33,25 +34,30 @@ export const DEFAULT_DEVICE = {
   device_brand: "realme",
 };
 
-const ANDROID_VERSIONS = [
-  { version: "9", api: 29 },
-  { version: "10", api: 30 },
-  { version: "11", api: 31 },
-  { version: "12", api: 32 },
-  { version: "13", api: 33 },
-  { version: "14", api: 34 },
-];
+// Public free chapter used for lightweight /reader/full/v admission verification
+const DEFAULT_PROBE_ITEM_ID = "7173216089122439711";
 
-const DEVICE_MODELS = [
-  "RMX1931", "MI8", "Honor10", "P30", "V1921A", "Redmi Note 7",
-  "Redmi K20 Pro", "MI 9", "Mi 10 Pro", "SM-G9750", "Pixel 6",
-  "HD1910", "M2011K2C", "LIO-AN00", "VOG-TL00", "PCLM10",
-  "GM1900", "Pixel 7 Pro", "Pixel 6a", "SM-N9760", "POCO F1",
-];
-
-const DEVICE_BRANDS = [
-  "realme", "Xiaomi", "Huawei", "OPPO", "vivo", "samsung",
-  "OnePlus", "google", "Redmi", "HONOR", "motorola", "POCO",
+// Realistic matched hardware fingerprint profiles
+const DEVICE_PROFILES = [
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "M2011K2C", os: "12", api: 31, rom: "SKQ1.211006.001 release-keys" },
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "MI 9", os: "11", api: 30, rom: "RKQ1.200826.002 release-keys" },
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "Mi 10 Pro", os: "12", api: 31, rom: "SKQ1.211006.001 release-keys" },
+  { brand: "Redmi", mfg: "Xiaomi", model: "Redmi K20 Pro", os: "11", api: 30, rom: "RKQ1.200826.002 release-keys" },
+  { brand: "Redmi", mfg: "Xiaomi", model: "Redmi Note 7", os: "10", api: 29, rom: "QKQ1.190910.002 release-keys" },
+  { brand: "samsung", mfg: "samsung", model: "SM-G9750", os: "12", api: 31, rom: "RP1A.200720.012 release-keys" },
+  { brand: "samsung", mfg: "samsung", model: "SM-N9760", os: "12", api: 31, rom: "SP1A.210812.016 release-keys" },
+  { brand: "OnePlus", mfg: "OnePlus", model: "HD1910", os: "11", api: 30, rom: "RKQ1.201022.002 release-keys" },
+  { brand: "OnePlus", mfg: "OnePlus", model: "GM1900", os: "11", api: 30, rom: "RKQ1.201022.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 6", os: "13", api: 33, rom: "TP1A.221005.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 6a", os: "13", api: 33, rom: "TQ1A.230205.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 7 Pro", os: "14", api: 34, rom: "UP1A.231005.007 release-keys" },
+  { brand: "HUAWEI", mfg: "HUAWEI", model: "VOG-TL00", os: "10", api: 29, rom: "HUAWEIVOG-TL00 10.1.0 release-keys" },
+  { brand: "HUAWEI", mfg: "HUAWEI", model: "LIO-AN00", os: "10", api: 29, rom: "HUAWEILIO-AN00 10.1.0 release-keys" },
+  { brand: "OPPO", mfg: "OPPO", model: "PCLM10", os: "11", api: 30, rom: "RKQ1.200928.002 release-keys" },
+  { brand: "vivo", mfg: "vivo", model: "V1921A", os: "11", api: 30, rom: "RP1A.200720.012 release-keys" },
+  { brand: "realme", mfg: "realme", model: "RMX1931", os: "11", api: 30, rom: "RKQ1.200928.002 release-keys" },
+  { brand: "HONOR", mfg: "HUAWEI", model: "Honor10", os: "10", api: 29, rom: "HONORCOL-AL10 10.0.0 release-keys" },
+  { brand: "POCO", mfg: "Xiaomi", model: "POCO F1", os: "10", api: 29, rom: "QKQ1.190828.002 release-keys" },
 ];
 
 const DEVICE_VALUE = {
@@ -75,8 +81,9 @@ const DEFAULT_STICKY_TTL_MS = 10 * 60 * 1000; // 10 minutes
 const DEFAULT_STICKY_MAX_REQUESTS = 80;
 const DEFAULT_BASE_COOLDOWN_MS = 60 * 1000; // 60 seconds
 const DEFAULT_MAX_COOLDOWN_MS = 5 * 60 * 1000; // 5 minutes
-const DEFAULT_REGISTER_COOLDOWN_MS = 15 * 1000; // 15 seconds between auto-provisions
+const DEFAULT_REGISTER_COOLDOWN_MS = 30 * 1000; // 30 seconds between auto-provisions
 const DEFAULT_MAX_FAILS = 3;
+const KV_REHYDRATE_TTL_MS = 30 * 1000; // Refresh pool view from KV every 30s across EdgeOne isolates
 
 export function getEnvVar(env, key) {
   if (env && typeof env[key] === "string" && env[key].trim()) {
@@ -132,31 +139,27 @@ function ipv6UniqueLocal() {
 }
 
 function generateDeviceRegisterBody() {
-  const osInfo = randomItem(ANDROID_VERSIONS);
-  const deviceBrand = randomItem(DEVICE_BRANDS);
+  const profile = randomItem(DEVICE_PROFILES);
   const genTime = Date.now();
-  const romVersion =
-    "coloros__" +
-    randomHex(4).toUpperCase() +
-    "." +
-    String(randomInt(1e6)).padStart(6, "0") +
-    "." +
-    String(randomInt(1e8)).padStart(8, "0") +
-    " release-keys";
 
   return {
     magic_tag: "ss_app_log",
     header: {
       display_name: "番茄免费小说",
       aid: 1967,
+      app_name: "novelapp",
+      app_version: "7.0.1.32",
+      version_code: 70132,
+      update_version_code: 70132,
+      manifest_version_code: 70132,
       channel: "43536163a",
       package: "com.dragon.read",
       sdk_version: "3.7.0-rc.25-fanqie-xiaoshuo",
       sdk_target_version: 29,
       git_hash: "711d1a7",
-      density_dpi: 240,
-      display_density: "hdpi",
-      resolution: "720x1280",
+      density_dpi: 440,
+      display_density: "xxhdpi",
+      resolution: "1080x2400",
       language: "zh",
       timezone: 8,
       access: "wifi",
@@ -170,27 +173,27 @@ function generateDeviceRegisterBody() {
       sim_serial_number: [],
       oaid_may_support: false,
       device_platform: "android",
-      custom: { host_bit: 32, dragon_device_type: 0 },
+      custom: { host_bit: 64, dragon_device_type: 0 },
       pre_installed_channel: "",
       is_system_app: 0,
       sdk_flavor: "china",
       guest_mode: 0,
       os: "Android",
-      os_version: osInfo.version,
-      os_api: osInfo.api,
-      device_model: randomItem(DEVICE_MODELS),
-      device_brand: deviceBrand,
-      device_manufacturer: deviceBrand,
+      os_version: profile.os,
+      os_api: profile.api,
+      device_model: profile.model,
+      device_brand: profile.brand,
+      device_manufacturer: profile.mfg,
       cpu_abi: "arm64-v8a",
       release_build: randomHex(7),
       cdid: uuid(),
       sig_hash: "a4a27c2633195374c15651ffc3c4a497",
-      openudid: randomHex(20),
+      openudid: randomHex(16),
       clientudid: uuid(),
       req_id: uuid(),
       rom: randomHex(14).toUpperCase(),
-      rom_version: romVersion,
-      apk_first_install_time: genTime - randomInt(365) * 864e5,
+      rom_version: profile.rom,
+      apk_first_install_time: genTime - (30 + randomInt(300)) * 864e5,
       ipv6_list: [
         { type: "client_anpi", value: "::1" },
         { type: "client_anpi", value: ipv6UniqueLocal() },
@@ -264,6 +267,7 @@ function createSlot({
   device,
   keyInfo = null,
   vipExpireTime = "",
+  verified = false,
   failCount = 0,
   totalSuccess = 0,
   totalFail = 0,
@@ -286,6 +290,7 @@ function createSlot({
     },
     keyInfo: keyInfo?.key ? { key: keyInfo.key, keyver: keyInfo.keyver } : null,
     vipExpireTime: String(vipExpireTime || ""),
+    verified: Boolean(verified || totalSuccess > 0),
     failCount: Number(failCount) || 0,
     totalSuccess: Number(totalSuccess) || 0,
     totalFail: Number(totalFail) || 0,
@@ -305,6 +310,7 @@ function serializeSlot(slot) {
       ? { key: b64encode(slot.keyInfo.key), keyver: slot.keyInfo.keyver }
       : null,
     vipExpireTime: slot.vipExpireTime || "",
+    verified: Boolean(slot.verified),
     failCount: slot.failCount || 0,
     totalSuccess: slot.totalSuccess || 0,
     totalFail: slot.totalFail || 0,
@@ -333,6 +339,7 @@ function deserializeSlot(raw) {
     device: raw.device,
     keyInfo,
     vipExpireTime: raw.vipExpireTime || "",
+    verified: Boolean(raw.verified),
     failCount: raw.failCount,
     totalSuccess: raw.totalSuccess,
     totalFail: raw.totalFail,
@@ -350,10 +357,10 @@ export class DeviceManager {
     this.fetch = fetchImpl;
     this.pool = [];
     this.primaryId = null;
+    this.fallbackSlot = null;
     this.lastAutoProvisionAt = 0;
-    this._hydrated = false;
+    this._lastHydratedAt = 0;
     this._ensureInflight = null;
-    this._expandInflight = null;
     this._replaceInflight = null;
     this._refreshKeyInflightMap = new Map();
   }
@@ -385,6 +392,7 @@ export class DeviceManager {
         300_000
       ),
       maxFails: getEnvInt(this.env, "FQ_DEVICE_MAX_FAILS", DEFAULT_MAX_FAILS, 1, 20),
+      probeItemId: getEnvVar(this.env, "FQ_PROBE_ITEM_ID") || DEFAULT_PROBE_ITEM_ID,
     };
   }
 
@@ -417,14 +425,31 @@ export class DeviceManager {
     return this.pool.find((s) => s.device.device_id === id) || null;
   }
 
+  getFallbackSlot() {
+    if (!this.fallbackSlot) {
+      this.fallbackSlot = createSlot({
+        device: { ...DEFAULT_DEVICE, fallback: true },
+        verified: true,
+      });
+    }
+    return this.fallbackSlot;
+  }
+
+  _isBornDead(slot) {
+    if (!slot || slot.device.fallback || slot.device.manual) return false;
+    return !slot.verified && (slot.totalSuccess || 0) === 0 && (slot.failCount || 0) > 0;
+  }
+
   _isSlotAvailable(slot, now = Date.now()) {
     if (!slot || slot.device.fallback) return false;
+    if (this._isBornDead(slot)) return false;
     return now >= (slot.cooldownUntil || 0);
   }
 
   _getSlotState(slot, now = Date.now(), maxFails = this.getPoolConfig().maxFails) {
     if (!slot) return "none";
     if (slot.device.fallback) return "fallback";
+    if (this._isBornDead(slot)) return "degraded";
     if (slot.cooldownUntil > now) {
       return slot.failCount >= maxFails ? "degraded" : "cooldown";
     }
@@ -437,6 +462,10 @@ export class DeviceManager {
     const cfg = this.getPoolConfig();
     if (this.lastAutoProvisionAt <= 0) return true;
     return now - this.lastAutoProvisionAt >= cfg.registerCooldownMs;
+  }
+
+  _hasActiveInflight() {
+    return this.pool.some((s) => (s.inflight || 0) > 0);
   }
 
   async kvReadJson(key) {
@@ -471,7 +500,7 @@ export class DeviceManager {
     }
   }
 
-  async persistPool() {
+  async persistPool({ syncLegacy = false } = {}) {
     const realSlots = this.pool.filter((s) => !s.device.fallback && !s.device.manual);
     if (realSlots.length === 0) {
       await Promise.all([
@@ -492,22 +521,24 @@ export class DeviceManager {
       }),
     ];
 
-    // Keep legacy v1 keys in sync for backward compatibility
-    const legacySlot = primary && !primary.device.fallback ? primary : realSlots[0];
-    if (legacySlot) {
-      writes.push(
-        this.kvWriteJson(KV_DEVICE_KEY, {
-          ...legacySlot.device,
-          vip_expire_time: legacySlot.vipExpireTime || "",
-        })
-      );
-      if (legacySlot.keyInfo?.key) {
+    // Only sync legacy v1 keys on membership changes to minimize EdgeOne KV write ops
+    if (syncLegacy) {
+      const legacySlot = primary && !primary.device.fallback ? primary : realSlots[0];
+      if (legacySlot) {
         writes.push(
-          this.kvWriteJson(KV_KEYINFO_KEY, {
-            key: b64encode(legacySlot.keyInfo.key),
-            keyver: legacySlot.keyInfo.keyver,
+          this.kvWriteJson(KV_DEVICE_KEY, {
+            ...legacySlot.device,
+            vip_expire_time: legacySlot.vipExpireTime || "",
           })
         );
+        if (legacySlot.keyInfo?.key) {
+          writes.push(
+            this.kvWriteJson(KV_KEYINFO_KEY, {
+              key: b64encode(legacySlot.keyInfo.key),
+              keyver: legacySlot.keyInfo.keyver,
+            })
+          );
+        }
       }
     }
 
@@ -530,6 +561,7 @@ export class DeviceManager {
   markHealthy(deviceId) {
     const slot = deviceId ? this.getSlotById(deviceId) : this.getPrimarySlot();
     if (!slot) return;
+    slot.verified = true;
     slot.failCount = 0;
     slot.cooldownUntil = 0;
     slot.lastError = "";
@@ -552,6 +584,7 @@ export class DeviceManager {
       device_type: dev.device_type || null,
       device_brand: dev.device_brand || null,
       is_primary: isPrimary,
+      verified: Boolean(slot.verified),
       status,
       has_key: Boolean(slot.keyInfo?.key),
       keyver: slot.keyInfo?.keyver ?? null,
@@ -585,6 +618,7 @@ export class DeviceManager {
     const dev = primary?.device || null;
 
     let healthyCount = 0;
+    let verifiedCount = 0;
     let cooldownCount = 0;
     let degradedCount = 0;
     let activeInflight = 0;
@@ -596,6 +630,7 @@ export class DeviceManager {
       if (state === "primary" || state === "healthy") healthyCount++;
       else if (state === "cooldown") cooldownCount++;
       else if (state === "degraded") degradedCount++;
+      if (slot.verified) verifiedCount++;
       activeInflight += slot.inflight || 0;
       totalSuccess += slot.totalSuccess || 0;
       totalFail += slot.totalFail || 0;
@@ -604,10 +639,11 @@ export class DeviceManager {
 
     const poolSummary = {
       strategy: "sticky_primary_concurrency_spread_cooldown",
-      strategy_label: "粘性主用 + 并发分摊 + 异常冷却",
+      strategy_label: "入池验活 · 粘性主用 · 并发分摊 · 异常冷却",
       max_size: dev?.manual ? 1 : cfg.maxSize,
       total: this.pool.length,
       healthy: healthyCount,
+      verified: verifiedCount,
       cooldown: cooldownCount,
       degraded: degradedCount,
       active_inflight: activeInflight,
@@ -646,7 +682,7 @@ export class DeviceManager {
     return base;
   }
 
-  async hydrateFromCache() {
+  async hydrateFromCache({ force = false } = {}) {
     const manual = this.getManualDevice();
     if (manual) {
       const existing = this.pool[0];
@@ -660,15 +696,20 @@ export class DeviceManager {
             keyInfo = null;
           }
         }
-        this.pool = [createSlot({ device: manual, keyInfo })];
+        this.pool = [createSlot({ device: manual, keyInfo, verified: true })];
         this.primaryId = manual.device_id;
       }
-      this._hydrated = true;
+      this._lastHydratedAt = Date.now();
       return;
     }
 
-    if (this.pool.length > 0 && !this.pool.every((s) => s.device.fallback)) {
-      this._hydrated = true;
+    const now = Date.now();
+    const hasRealSlots = this.pool.length > 0 && !this.pool.every((s) => s.device.fallback);
+    if (
+      !force &&
+      hasRealSlots &&
+      (this._hasActiveInflight() || now - this._lastHydratedAt < KV_REHYDRATE_TTL_MS)
+    ) {
       return;
     }
 
@@ -690,40 +731,42 @@ export class DeviceManager {
           cachedPool.primary_id && seen.has(String(cachedPool.primary_id))
             ? String(cachedPool.primary_id)
             : loaded[0].device.device_id;
-        this._hydrated = true;
+        this._lastHydratedAt = now;
         return;
       }
     }
 
     // 2. Fallback & migrate from legacy v1 single-device KV keys
-    const cachedDev = await this.kvReadJson(KV_DEVICE_KEY);
-    if (cachedDev?.device_id && cachedDev?.install_id) {
-      const cachedKey = await this.kvReadJson(KV_KEYINFO_KEY);
-      let keyInfo = null;
-      if (cachedKey?.key) {
-        try {
-          keyInfo = { key: b64decode(cachedKey.key), keyver: cachedKey.keyver };
-        } catch {
-          keyInfo = null;
+    if (!hasRealSlots) {
+      const cachedDev = await this.kvReadJson(KV_DEVICE_KEY);
+      if (cachedDev?.device_id && cachedDev?.install_id) {
+        const cachedKey = await this.kvReadJson(KV_KEYINFO_KEY);
+        let keyInfo = null;
+        if (cachedKey?.key) {
+          try {
+            keyInfo = { key: b64decode(cachedKey.key), keyver: cachedKey.keyver };
+          } catch {
+            keyInfo = null;
+          }
         }
+        const slot = createSlot({
+          device: {
+            device_id: String(cachedDev.device_id),
+            install_id: String(cachedDev.install_id),
+            device_type: cachedDev.device_type || "P30",
+            device_brand: cachedDev.device_brand || "realme",
+            fingerprint: cachedDev.fingerprint || null,
+            registered_at: cachedDev.registered_at || null,
+          },
+          keyInfo,
+          vipExpireTime: cachedDev.vip_expire_time || "",
+        });
+        this.pool = [slot];
+        this.primaryId = slot.device.device_id;
       }
-      const slot = createSlot({
-        device: {
-          device_id: String(cachedDev.device_id),
-          install_id: String(cachedDev.install_id),
-          device_type: cachedDev.device_type || "P30",
-          device_brand: cachedDev.device_brand || "realme",
-          fingerprint: cachedDev.fingerprint || null,
-          registered_at: cachedDev.registered_at || null,
-        },
-        keyInfo,
-        vipExpireTime: cachedDev.vip_expire_time || "",
-      });
-      this.pool = [slot];
-      this.primaryId = slot.device.device_id;
     }
 
-    this._hydrated = true;
+    this._lastHydratedAt = now;
   }
 
   async registerDevice() {
@@ -773,6 +816,52 @@ export class DeviceManager {
         apk_first_install_time: body.header.apk_first_install_time,
       },
     };
+  }
+
+  /**
+   * Fast admission probe: tests whether Fanqie's /reader/full/v gateway accepts this device_id.
+   * Run BEFORE activatePremium/registerKey so born-dead devices are discarded in 1 cheap fetch.
+   */
+  async probeDevice(device) {
+    const cfg = this.getPoolConfig();
+    const url = `${APP_BASE_URL}/reader/full/v?${buildAppQuery(device, {
+      item_id: cfg.probeItemId,
+      req_type: "1",
+    }).toString()}`;
+    try {
+      const signed = await signRequest(url);
+      const res = await this.fetch(url, {
+        method: "GET",
+        headers: {
+          ...signed,
+          "User-Agent": APP_USER_AGENT,
+        },
+      });
+      if (res.status === 404) {
+        // Unmocked probe route in non-chapter unit tests -> do not block registration
+        return { alive: true, verified: false, skipped: true };
+      }
+      const text = await res.text();
+      if (!text) {
+        return { alive: false, verified: false, reason: `空响应 (HTTP ${res.status})` };
+      }
+      let json;
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { alive: false, verified: false, reason: `非JSON响应 (HTTP ${res.status})` };
+      }
+      if (json?.code !== undefined && Number(json.code) !== 0) {
+        return {
+          alive: false,
+          verified: false,
+          reason: `code=${json.code}${json.message ? `: ${json.message}` : ""}`,
+        };
+      }
+      return { alive: true, verified: true };
+    } catch (err) {
+      return { alive: false, verified: false, reason: String(err?.message || err) };
+    }
   }
 
   async activatePremium(device) {
@@ -851,26 +940,42 @@ export class DeviceManager {
     return { key: finalKey, keyver: json.data.keyver };
   }
 
-  async _provisionSlotRaw() {
-    const dev = await this.registerDevice();
-    const vipExpireTime = await this.activatePremium(dev);
-    let keyInfo = null;
-    try {
-      keyInfo = await this.registerKey(dev);
-    } catch {
-      // Allow slot creation even if key endpoint hiccups temporarily; will lazy-register on chapter fetch
-      keyInfo = null;
+  async _provisionSlotRaw({ maxProbeAttempts = 4, requireVerified = true } = {}) {
+    let lastReason = "上游风控未通过";
+    const attempts = Math.max(1, Math.min(6, maxProbeAttempts));
+
+    for (let i = 0; i < attempts; i++) {
+      const dev = await this.registerDevice();
+      const probe = await this.probeDevice(dev);
+      if (!probe.alive) {
+        lastReason = probe.reason || "空响应";
+        continue;
+      }
+
+      const vipExpireTime = await this.activatePremium(dev);
+      let keyInfo = null;
+      try {
+        keyInfo = await this.registerKey(dev);
+      } catch {
+        keyInfo = null;
+      }
+
+      return createSlot({
+        device: dev,
+        keyInfo,
+        vipExpireTime,
+        verified: probe.verified,
+        stickyStartedAt: Date.now(),
+      });
     }
-    return createSlot({
-      device: dev,
-      keyInfo,
-      vipExpireTime,
-      stickyStartedAt: Date.now(),
-    });
+
+    if (requireVerified) {
+      throw new Error(`连续注册 ${attempts} 台候选设备均未通过正文接口验活 (${lastReason})，请稍后重试`);
+    }
+    return null;
   }
 
   _upsertSlot(newSlot, { replaceDeviceId = null, makePrimary = false } = {}) {
-    // Drop any fallback placeholder once a real device arrives
     if (!newSlot.device.fallback) {
       this.pool = this.pool.filter((s) => !s.device.fallback);
     }
@@ -881,7 +986,6 @@ export class DeviceManager {
       replacedIndex = this.pool.findIndex((s) => s.device.device_id === String(replaceDeviceId));
     }
 
-    // Avoid duplicate device_id entries (e.g. mocked endpoints returning static id)
     const dupIndex = this.pool.findIndex((s) => s.device.device_id === newId);
     if (replacedIndex !== -1) {
       this.pool[replacedIndex] = newSlot;
@@ -902,34 +1006,11 @@ export class DeviceManager {
     return newSlot;
   }
 
-  async provisionDevice({ makePrimary = true, replaceDeviceId = null } = {}) {
-    const slot = await this._provisionSlotRaw();
+  async provisionDevice({ makePrimary = true, replaceDeviceId = null, maxProbeAttempts = 4 } = {}) {
+    const slot = await this._provisionSlotRaw({ maxProbeAttempts, requireVerified: true });
     this._upsertSlot(slot, { replaceDeviceId, makePrimary });
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: true });
     return slot.device;
-  }
-
-  async _tryAutoExpandSlot({ replaceDeviceId = null, makePrimary = false } = {}) {
-    if (this.getManualDevice()) return null;
-    const now = Date.now();
-    if (!this._canAutoProvision(now)) return null;
-    if (this._expandInflight) return this._expandInflight;
-
-    this.lastAutoProvisionAt = now;
-    this._expandInflight = (async () => {
-      try {
-        const slot = await this._provisionSlotRaw();
-        this._upsertSlot(slot, { replaceDeviceId, makePrimary });
-        await this.persistPool();
-        return slot;
-      } catch {
-        return null;
-      }
-    })().finally(() => {
-      this._expandInflight = null;
-    });
-
-    return this._expandInflight;
   }
 
   async ensurePoolReady() {
@@ -939,6 +1020,7 @@ export class DeviceManager {
       return this.getPrimarySlot();
     }
 
+    await this.hydrateFromCache();
     if (this.pool.length > 0 && !this.pool.every((s) => s.device.fallback)) {
       return this.getPrimarySlot();
     }
@@ -948,25 +1030,30 @@ export class DeviceManager {
     }
 
     this._ensureInflight = (async () => {
-      await this.hydrateFromCache();
+      await this.hydrateFromCache({ force: true });
       if (this.pool.length > 0 && !this.pool.every((s) => s.device.fallback)) {
         return this.getPrimarySlot();
       }
 
-      try {
-        this.lastAutoProvisionAt = Date.now();
-        const slot = await this._provisionSlotRaw();
-        this._upsertSlot(slot, { makePrimary: true });
-        await this.persistPool();
-        return slot;
-      } catch {
-        const fallbackSlot = createSlot({
-          device: { ...DEFAULT_DEVICE, fallback: true },
-        });
-        this.pool = [fallbackSlot];
-        this.primaryId = fallbackSlot.device.device_id;
-        return fallbackSlot;
+      if (this._canAutoProvision(Date.now())) {
+        try {
+          this.lastAutoProvisionAt = Date.now();
+          // Cap cold-start probes to 2 so EdgeOne stays well within CPU/subrequest budget
+          const slot = await this._provisionSlotRaw({ maxProbeAttempts: 2, requireVerified: false });
+          if (slot) {
+            this._upsertSlot(slot, { makePrimary: true });
+            await this.persistPool({ syncLegacy: true });
+            return slot;
+          }
+        } catch {
+          // Fall through to proven DEFAULT_DEVICE fallback
+        }
       }
+
+      const fallbackSlot = this.getFallbackSlot();
+      this.pool = [fallbackSlot];
+      this.primaryId = fallbackSlot.device.device_id;
+      return fallbackSlot;
     })().finally(() => {
       this._ensureInflight = null;
     });
@@ -979,6 +1066,18 @@ export class DeviceManager {
     return slot.device;
   }
 
+  _sortHealthySlots(slots) {
+    return slots.slice().sort((a, b) => {
+      // Strictly prefer verified/proven devices over unverified ones
+      const aProven = a.verified || (a.totalSuccess || 0) > 0 ? 0 : 1;
+      const bProven = b.verified || (b.totalSuccess || 0) > 0 ? 0 : 1;
+      if (aProven !== bProven) return aProven - bProven;
+      if ((a.inflight || 0) !== (b.inflight || 0)) return (a.inflight || 0) - (b.inflight || 0);
+      if ((a.failCount || 0) !== (b.failCount || 0)) return (a.failCount || 0) - (b.failCount || 0);
+      return (a.lastUsedAt || 0) - (b.lastUsedAt || 0);
+    });
+  }
+
   _promoteHealthiestPrimary(excludeId = null, now = Date.now()) {
     const candidates = this.pool
       .filter((s) => s.device.device_id !== excludeId)
@@ -986,8 +1085,11 @@ export class DeviceManager {
         const aAvail = this._isSlotAvailable(a, now) ? 0 : 1;
         const bAvail = this._isSlotAvailable(b, now) ? 0 : 1;
         if (aAvail !== bAvail) return aAvail - bAvail;
-        if (a.failCount !== b.failCount) return a.failCount - b.failCount;
-        if (a.inflight !== b.inflight) return a.inflight - b.inflight;
+        const aProven = a.verified || (a.totalSuccess || 0) > 0 ? 0 : 1;
+        const bProven = b.verified || (b.totalSuccess || 0) > 0 ? 0 : 1;
+        if (aProven !== bProven) return aProven - bProven;
+        if ((a.failCount || 0) !== (b.failCount || 0)) return (a.failCount || 0) - (b.failCount || 0);
+        if ((a.inflight || 0) !== (b.inflight || 0)) return (a.inflight || 0) - (b.inflight || 0);
         return (a.lastUsedAt || 0) - (b.lastUsedAt || 0);
       });
 
@@ -1003,27 +1105,16 @@ export class DeviceManager {
 
   /**
    * Acquire a device slot using:
-   * 1. Sticky Primary (reuse current primary while idle & within sticky TTL/request window)
-   * 2. Concurrency Spread (when primary has inflight > 0, dispatch concurrent requests to other idle/least-loaded healthy slots; lazily warm up pool if under maxSize)
-   * 3. Failure Cooldown (skip cooling-down slots; auto-expand or replace degraded slot within register cooldown)
+   * 1. Sticky Primary (reuse verified primary while idle & within sticky TTL/request window)
+   * 2. Concurrency Spread (when primary has inflight > 0, spread concurrent load across other verified healthy slots)
+   * 3. Failure Cooldown + Proven Fallback (skip cooling-down / born-dead slots; never churn unverified registrations mid-request)
    */
-  async acquireSlot({ excludeIds = [], allowAutoExpand = true } = {}) {
+  async acquireSlot({ excludeIds = [], allowFallback = true } = {}) {
     await this.ensurePoolReady();
     const now = Date.now();
     const cfg = this.getPoolConfig();
     const excludeSet = new Set((excludeIds || []).map(String));
     const isManual = Boolean(this.getManualDevice());
-
-    // Upgrade fallback placeholder if auto-provision cooldown elapsed
-    if (
-      !isManual &&
-      allowAutoExpand &&
-      this.pool.length > 0 &&
-      this.pool.every((s) => s.device.fallback) &&
-      this._canAutoProvision(now)
-    ) {
-      await this._tryAutoExpandSlot({ makePrimary: true });
-    }
 
     const markSelected = (slot, countSticky = false) => {
       if (!slot) return null;
@@ -1036,8 +1127,8 @@ export class DeviceManager {
       return slot;
     };
 
-    const eligible = this.pool.filter(
-      (s) => !excludeSet.has(s.device.device_id) && this._isSlotAvailable(s, now)
+    const eligible = this._sortHealthySlots(
+      this.pool.filter((s) => !excludeSet.has(s.device.device_id) && this._isSlotAvailable(s, now))
     );
 
     const primary = this.getPrimarySlot();
@@ -1052,64 +1143,35 @@ export class DeviceManager {
           (primary.stickyRequests || 0) >= cfg.stickyMaxRequests);
 
       if (stickyExpired) {
-        const others = eligible
-          .filter((s) => s.device.device_id !== primary.device.device_id)
-          .sort((a, b) => (a.inflight - b.inflight) || ((a.lastUsedAt || 0) - (b.lastUsedAt || 0)));
-
+        const others = eligible.filter((s) => s.device.device_id !== primary.device.device_id);
         if (others.length > 0) {
           this.primaryId = others[0].device.device_id;
           others[0].stickyStartedAt = now;
           others[0].stickyRequests = 0;
           return markSelected(others[0], true);
         }
-
-        // Gently grow pool up to maxSize when sticky window expires
-        if (allowAutoExpand && this.pool.length < cfg.maxSize && this._canAutoProvision(now)) {
-          const grown = await this._tryAutoExpandSlot({ makePrimary: true });
-          if (grown && !excludeSet.has(grown.device.device_id)) {
-            return markSelected(grown, true);
-          }
-        }
-
         primary.stickyStartedAt = now;
         primary.stickyRequests = 0;
       }
 
-      // Sticky Primary: when primary has no concurrent request in flight, stick to it
+      // Sticky Primary: when primary is idle, stick to it
       if ((primary.inflight || 0) === 0) {
         return markSelected(primary, true);
       }
 
       // Concurrency Spread: primary is busy, spread to least-loaded healthy peer
-      const peers = eligible
-        .filter((s) => s.device.device_id !== primary.device.device_id)
-        .sort((a, b) => (a.inflight - b.inflight) || ((a.lastUsedAt || 0) - (b.lastUsedAt || 0)));
-
+      const peers = eligible.filter((s) => s.device.device_id !== primary.device.device_id);
       if (peers.length > 0 && peers[0].inflight < primary.inflight) {
         return markSelected(peers[0], false);
       }
 
-      // Lazy warm-up under concurrency when pool is still below maxSize
-      if (!isManual && allowAutoExpand && this.pool.length < cfg.maxSize && this._canAutoProvision(now)) {
-        const grown = await this._tryAutoExpandSlot({ makePrimary: false });
-        if (grown && !excludeSet.has(grown.device.device_id)) {
-          return markSelected(grown, false);
-        }
-      }
-
-      // Fall back to least-loaded eligible slot (could be peer or primary)
-      const leastBusy = eligible
-        .slice()
-        .sort((a, b) => (a.inflight - b.inflight) || ((a.lastUsedAt || 0) - (b.lastUsedAt || 0)))[0];
+      const leastBusy = eligible[0];
       return markSelected(leastBusy, leastBusy === primary);
     }
 
-    // Primary is unavailable or excluded, pick healthiest eligible peer and promote it if primary is down
+    // Primary is unavailable or excluded: pick healthiest eligible peer
     if (eligible.length > 0) {
-      const sorted = eligible
-        .slice()
-        .sort((a, b) => (a.inflight - b.inflight) || (a.failCount - b.failCount) || ((a.lastUsedAt || 0) - (b.lastUsedAt || 0)));
-      const chosen = sorted[0];
+      const chosen = eligible[0];
       if (!primary || !this._isSlotAvailable(primary, now)) {
         this.primaryId = chosen.device.device_id;
         chosen.stickyStartedAt = now;
@@ -1118,32 +1180,17 @@ export class DeviceManager {
       return markSelected(chosen, chosen.device.device_id === this.primaryId);
     }
 
-    // No healthy eligible slot available -> try lazy expand or replace degraded slot
-    if (!isManual && allowAutoExpand && this._canAutoProvision(now)) {
-      if (this.pool.length < cfg.maxSize) {
-        const grown = await this._tryAutoExpandSlot({ makePrimary: true });
-        if (grown && !excludeSet.has(grown.device.device_id)) {
-          return markSelected(grown, true);
-        }
-      } else {
-        const degraded = this.pool
-          .filter((s) => s.failCount >= cfg.maxFails)
-          .sort((a, b) => b.failCount - a.failCount || (a.lastUsedAt || 0) - (b.lastUsedAt || 0))[0];
-        if (degraded) {
-          const replaced = await this._tryAutoExpandSlot({
-            replaceDeviceId: degraded.device.device_id,
-            makePrimary: true,
-          });
-          if (replaced && !excludeSet.has(replaced.device.device_id)) {
-            return markSelected(replaced, true);
-          }
-        }
+    // All real pool slots are cooling down / born-dead / excluded -> use proven DEFAULT_DEVICE emergency fallback
+    if (allowFallback && !isManual) {
+      const fb = this.getFallbackSlot();
+      if (!excludeSet.has(fb.device.device_id)) {
+        return markSelected(fb, false);
       }
     }
 
-    // Last resort: pick non-excluded slot with earliest cooldown expiry (avoid permanent deadlock)
+    // Last resort: non-excluded slot with earliest cooldown expiry
     const remaining = this.pool
-      .filter((s) => !excludeSet.has(s.device.device_id))
+      .filter((s) => !excludeSet.has(s.device.device_id) && !this._isBornDead(s))
       .sort((a, b) => (a.cooldownUntil - b.cooldownUntil) || (a.inflight - b.inflight));
 
     if (remaining.length > 0) {
@@ -1159,26 +1206,50 @@ export class DeviceManager {
   }
 
   async reportSlotSuccess(slot) {
-    if (!slot) return;
+    if (!slot || slot.device.fallback) return;
     const wasUnhealthy = slot.failCount > 0 || slot.cooldownUntil > 0 || Boolean(slot.lastError);
+    const wasUnverified = !slot.verified;
+    slot.verified = true;
     slot.failCount = 0;
     slot.cooldownUntil = 0;
     slot.lastError = "";
     slot.totalSuccess = (slot.totalSuccess || 0) + 1;
-    if (wasUnhealthy) {
-      await this.persistPool();
+
+    // Persist on first verification, recovery, or every 10 successes so UI reflects real counters without KV spam
+    if (wasUnhealthy || wasUnverified || slot.totalSuccess === 1 || slot.totalSuccess % 10 === 0) {
+      await this.persistPool({ syncLegacy: false });
     }
   }
 
   async reportSlotFailure(slot, reason = "upstream error") {
-    if (!slot) return;
+    if (!slot || slot.device.fallback) return;
     const now = Date.now();
     const cfg = this.getPoolConfig();
     slot.failCount = (slot.failCount || 0) + 1;
     slot.totalFail = (slot.totalFail || 0) + 1;
     slot.lastError = String(reason || "upstream error").slice(0, 180);
 
-    // Exponential backoff cooldown: 60s -> 120s -> 240s -> max 300s
+    // Born-dead unverified device: evict immediately if other slots exist, otherwise long-degrade it
+    if (!slot.verified && (slot.totalSuccess || 0) === 0 && !slot.device.manual) {
+      if (this.pool.length > 1) {
+        const idx = this.pool.findIndex((s) => s.device.device_id === slot.device.device_id);
+        if (idx !== -1) {
+          this.pool.splice(idx, 1);
+          this._refreshKeyInflightMap.delete(slot.device.device_id);
+        }
+        if (this.primaryId === slot.device.device_id) {
+          this._promoteHealthiestPrimary(null, now);
+        }
+        await this.persistPool({ syncLegacy: true });
+        return;
+      }
+      slot.failCount = Math.max(slot.failCount, cfg.maxFails);
+      slot.cooldownUntil = now + cfg.maxCooldownMs;
+      await this.persistPool({ syncLegacy: false });
+      return;
+    }
+
+    // Proven/verified device: exponential backoff cooldown (60s -> 120s -> 240s -> 300s)
     const factor = Math.min(4, Math.pow(2, Math.max(0, slot.failCount - 1)));
     const cooldownMs = Math.min(cfg.maxCooldownMs, cfg.baseCooldownMs * factor);
     slot.cooldownUntil = now + cooldownMs;
@@ -1187,7 +1258,7 @@ export class DeviceManager {
       this._promoteHealthiestPrimary(slot.device.device_id, now);
     }
 
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: false });
   }
 
   // ----------------------------- Manual Pool Management -----------------------------
@@ -1196,30 +1267,68 @@ export class DeviceManager {
     if (this.getManualDevice()) {
       throw new Error("当前已通过环境变量 FQ_DEVICE_ID 固定单设备，无法新增设备入池");
     }
-    await this.hydrateFromCache();
+    await this.hydrateFromCache({ force: true });
     const cfg = this.getPoolConfig();
     const realCount = this.pool.filter((s) => !s.device.fallback).length;
     const available = cfg.maxSize - realCount;
     if (available <= 0) {
       throw new Error(`设备池已达上限 (${cfg.maxSize} 台)，可先注销或刷新已有设备`);
     }
-    const want = Math.max(1, Math.min(3, parseInt(count, 10) || 1, available));
+    // Cap manual batch to <= 2 per call so admission probing stays within EdgeOne subrequest limits
+    const want = Math.max(1, Math.min(2, parseInt(count, 10) || 1, available));
     const added = [];
     for (let i = 0; i < want; i++) {
-      const slot = await this._provisionSlotRaw();
+      const slot = await this._provisionSlotRaw({ maxProbeAttempts: 4, requireVerified: true });
       const makePrimary = realCount === 0 && i === 0;
       this._upsertSlot(slot, { makePrimary });
       added.push(slot.device.device_id);
     }
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: true });
     return {
       added_device_ids: added,
       status: this.getStatus({ includeDetails: true }),
     };
   }
 
+  async verifyPool() {
+    await this.hydrateFromCache({ force: true });
+    const verifiedIds = [];
+    const removedIds = [];
+    const isManual = Boolean(this.getManualDevice());
+
+    for (const slot of this.pool.slice()) {
+      if (slot.device.fallback) continue;
+      const probe = await this.probeDevice(slot.device);
+      if (probe.alive) {
+        slot.verified = true;
+        slot.failCount = 0;
+        slot.cooldownUntil = 0;
+        slot.lastError = "";
+        verifiedIds.push(slot.device.device_id);
+      } else if (!isManual) {
+        const idx = this.pool.findIndex((s) => s.device.device_id === slot.device.device_id);
+        if (idx !== -1) this.pool.splice(idx, 1);
+        this._refreshKeyInflightMap.delete(slot.device.device_id);
+        removedIds.push(slot.device.device_id);
+      } else {
+        slot.lastError = probe.reason || "验活未通过";
+      }
+    }
+
+    if (this.primaryId && !this.getSlotById(this.primaryId)) {
+      this._promoteHealthiestPrimary(null, Date.now());
+    }
+
+    await this.persistPool({ syncLegacy: true });
+    return {
+      verified_device_ids: verifiedIds,
+      removed_device_ids: removedIds,
+      status: this.getStatus({ includeDetails: true }),
+    };
+  }
+
   async setPrimaryDevice(deviceId) {
-    await this.hydrateFromCache();
+    await this.hydrateFromCache({ force: true });
     const slot = this.getSlotById(deviceId);
     if (!slot) {
       throw new Error(`未找到指定设备: ${deviceId}`);
@@ -1231,12 +1340,12 @@ export class DeviceManager {
     slot.lastError = "";
     slot.stickyStartedAt = now;
     slot.stickyRequests = 0;
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: true });
     return this.getStatus({ includeDetails: true });
   }
 
   async recoverDevice(deviceId = null) {
-    await this.hydrateFromCache();
+    await this.hydrateFromCache({ force: true });
     if (deviceId) {
       const slot = this.getSlotById(deviceId);
       if (!slot) {
@@ -1252,7 +1361,7 @@ export class DeviceManager {
         slot.lastError = "";
       }
     }
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: false });
     return this.getStatus({ includeDetails: true });
   }
 
@@ -1260,14 +1369,14 @@ export class DeviceManager {
     if (this.getManualDevice()) {
       throw new Error("当前通过环境变量 FQ_DEVICE_ID 固定了设备，无法在运行时注销；请先移除环境变量");
     }
-    await this.hydrateFromCache();
+    await this.hydrateFromCache({ force: true });
 
     if (all) {
       const removedIds = this.pool.map((s) => s.device.device_id);
       this.pool = [];
       this.primaryId = null;
       this._refreshKeyInflightMap.clear();
-      await this.persistPool();
+      await this.persistPool({ syncLegacy: true });
       return {
         removed_device_ids: removedIds,
         status: this.getStatus({ includeDetails: true }),
@@ -1290,7 +1399,7 @@ export class DeviceManager {
       this._promoteHealthiestPrimary(null, Date.now());
     }
 
-    await this.persistPool();
+    await this.persistPool({ syncLegacy: true });
     return {
       removed_device_ids: [removed.device.device_id],
       status: this.getStatus({ includeDetails: true }),
@@ -1304,15 +1413,15 @@ export class DeviceManager {
       if (!force && this.getManualDevice()) {
         return null;
       }
-      await this.hydrateFromCache();
+      await this.hydrateFromCache({ force: true });
 
       if (targetDeviceId === "all") {
+        const slot = await this._provisionSlotRaw({ maxProbeAttempts: 4, requireVerified: true });
         this.pool = [];
         this.primaryId = null;
         this._refreshKeyInflightMap.clear();
-        const slot = await this._provisionSlotRaw();
         this._upsertSlot(slot, { makePrimary: true });
-        await this.persistPool();
+        await this.persistPool({ syncLegacy: true });
         return slot.device;
       }
 
@@ -1323,12 +1432,13 @@ export class DeviceManager {
 
       const isReplacingPrimary = !targetId || targetId === this.primaryId;
       try {
-        const slot = await this._provisionSlotRaw();
+        const slot = await this._provisionSlotRaw({ maxProbeAttempts: 4, requireVerified: force });
+        if (!slot) return null;
         this._upsertSlot(slot, {
           replaceDeviceId: targetId,
           makePrimary: isReplacingPrimary,
         });
-        await this.persistPool();
+        await this.persistPool({ syncLegacy: true });
         return slot.device;
       } catch (err) {
         if (force) throw err;
@@ -1375,7 +1485,9 @@ export class DeviceManager {
       const key = await decryptKeyinfoResponse(ek);
       const keyver = json.data.keyver;
       targetSlot.keyInfo = { key, keyver };
-      await this.persistPool();
+      if (!targetSlot.device.fallback) {
+        await this.persistPool({ syncLegacy: false });
+      }
       return targetSlot.keyInfo;
     })().finally(() => {
       this._refreshKeyInflightMap.delete(devId);

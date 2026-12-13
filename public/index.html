@@ -794,6 +794,7 @@
         <div class="btn-group">
           <button class="btn btn-secondary btn-sm" id="btnRefreshInfo">刷新状态</button>
           <button class="btn btn-primary btn-sm" id="btnAddDevice">+ 新增设备入池</button>
+          <button class="btn btn-secondary btn-sm" id="btnVerifyPool">验活清理</button>
           <button class="btn btn-secondary btn-sm" id="btnRecoverAll" style="display:none;">解除全部冷却</button>
           <button class="btn btn-secondary btn-sm" id="btnResetDevice">手动重置设备</button>
           <button class="btn btn-danger btn-sm" id="btnClearPool">注销全部设备</button>
@@ -1229,6 +1230,7 @@
 
       // Toggle top buttons
       const btnAdd = document.getElementById("btnAddDevice");
+      const btnVerify = document.getElementById("btnVerifyPool");
       const btnRecoverAll = document.getElementById("btnRecoverAll");
       const btnClearPool = document.getElementById("btnClearPool");
       btnAdd.disabled = isEnvPinned || total >= maxSize;
@@ -1236,7 +1238,8 @@
         ? "环境变量固定单设备模式下不可新增"
         : total >= maxSize
           ? `设备池已达上限 (${maxSize} 台)`
-          : "注册一台全新虚拟设备并加入设备池";
+          : "注册一台通过正文接口验活的新虚拟设备并加入设备池";
+      btnVerify.disabled = total === 0;
       btnRecoverAll.style.display = cooldownCount > 0 ? "inline-flex" : "none";
       btnClearPool.disabled = isEnvPinned || total === 0;
 
@@ -1302,6 +1305,7 @@
           <div class="pool-card-head">
             <div class="pool-card-title">
               <span>${escapeHtml(slot.device_brand || "-")} / ${escapeHtml(slot.device_type || "-")}</span>
+              ${slot.verified ? `<span class="pill ok" style="font-size:10px;padding:1px 6px;">已验活</span>` : `<span class="pill warn" style="font-size:10px;padding:1px 6px;">未验活</span>`}
             </div>
             <span class="pill ${stInfo.cls}"><span class="dot"></span>${escapeHtml(stLabel)}</span>
           </div>
@@ -1460,7 +1464,18 @@
     document.getElementById("btnAddDevice").addEventListener("click", async (e) => {
       await callDeviceAction("/api/device/add", {
         btn: e.currentTarget,
-        okMsg: (d) => `新增设备入池成功！当前池内 ${d?.pool?.healthy ?? 0}/${d?.pool?.total ?? 0} 台可用`,
+        okMsg: (d) => `新增已验活设备成功！当前池内 ${d?.pool?.healthy ?? 0}/${d?.pool?.total ?? 0} 台可用`,
+      });
+    });
+
+    document.getElementById("btnVerifyPool").addEventListener("click", async (e) => {
+      await callDeviceAction("/api/device/verify", {
+        btn: e.currentTarget,
+        okMsg: (d) => {
+          const okN = d?.verified_device_ids?.length ?? 0;
+          const rmN = d?.removed_device_ids?.length ?? 0;
+          return `全池验活完成：通过 ${okN} 台，清理失效 ${rmN} 台`;
+        },
       });
     });
 
@@ -2107,7 +2122,8 @@
     // -------------------- Tab 2: Single Endpoint Debugger --------------------
     const SINGLE_ENDPOINTS = [
       { id: "deviceInfo", method: "GET", path: "/api/device/info", desc: "设备池与指纹", params: [{ name: "init", label: "若未初始化则注册 (0/1)", value: "1" }] },
-      { id: "deviceAdd", method: "POST", path: "/api/device/add", desc: "新增设备入池", params: [{ name: "count", label: "新增数量 (1..3)", value: "1" }] },
+      { id: "deviceAdd", method: "POST", path: "/api/device/add", desc: "新增验活设备", params: [{ name: "count", label: "新增数量 (1..2)", value: "1" }] },
+      { id: "deviceVerify", method: "POST", path: "/api/device/verify", desc: "全池验活清理", params: [] },
       { id: "deviceRefresh", method: "POST", path: "/api/device/refresh", desc: "重置替换设备", params: [
         { name: "device_id", label: "指定设备 ID (留空重置主用)", value: "" },
         { name: "all", label: "重置全部设备池 (0/1)", value: "0" },
