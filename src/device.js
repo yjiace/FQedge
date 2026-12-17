@@ -23,6 +23,12 @@ export const READING_BASE = "https://reading.snssdk.com";
 export const APP_BASE_URL = "https://reading.snssdk.com/reading";
 export const WEB_BASE_URL = "https://fanqienovel.com/reading";
 export const REGISTER_URL = "https://i.snssdk.com/service/2/device_register/?tt_data=a";
+export const REGISTER_URLS = [
+  REGISTER_URL,
+  "https://log5-applog-lq.fqnovel.com/service/2/device_register/?tt_data=a",
+  "https://log3-applog.fqnovel.com/service/2/device_register/?tt_data=a",
+  "https://log.snssdk.com/service/2/device_register/?tt_data=a",
+];
 export const APP_USER_AGENT = "com.dragon.read";
 
 export const DEFAULT_DEVICE = {
@@ -32,25 +38,26 @@ export const DEFAULT_DEVICE = {
   device_brand: "realme",
 };
 
-const ANDROID_VERSIONS = [
-  { version: "9", api: 29 },
-  { version: "10", api: 30 },
-  { version: "11", api: 31 },
-  { version: "12", api: 32 },
-  { version: "13", api: 33 },
-  { version: "14", api: 34 },
-];
-
-const DEVICE_MODELS = [
-  "RMX1931", "MI8", "Honor10", "P30", "V1921A", "Redmi Note 7",
-  "Redmi K20 Pro", "MI 9", "Mi 10 Pro", "SM-G9750", "Pixel 6",
-  "HD1910", "M2011K2C", "LIO-AN00", "VOG-TL00", "PCLM10",
-  "GM1900", "Pixel 7 Pro", "Pixel 6a", "SM-N9760", "POCO F1",
-];
-
-const DEVICE_BRANDS = [
-  "realme", "Xiaomi", "Huawei", "OPPO", "vivo", "samsung",
-  "OnePlus", "google", "Redmi", "HONOR", "motorola", "POCO",
+const DEVICE_PROFILES = [
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "M2011K2C", os: "12", api: 31, rom: "SKQ1.211006.001 release-keys" },
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "MI 9", os: "11", api: 30, rom: "RKQ1.200826.002 release-keys" },
+  { brand: "Xiaomi", mfg: "Xiaomi", model: "Mi 10 Pro", os: "12", api: 31, rom: "SKQ1.211006.001 release-keys" },
+  { brand: "Redmi", mfg: "Xiaomi", model: "Redmi K20 Pro", os: "11", api: 30, rom: "RKQ1.200826.002 release-keys" },
+  { brand: "Redmi", mfg: "Xiaomi", model: "Redmi Note 7", os: "10", api: 29, rom: "QKQ1.190910.002 release-keys" },
+  { brand: "samsung", mfg: "samsung", model: "SM-G9750", os: "12", api: 31, rom: "RP1A.200720.012 release-keys" },
+  { brand: "samsung", mfg: "samsung", model: "SM-N9760", os: "12", api: 31, rom: "SP1A.210812.016 release-keys" },
+  { brand: "OnePlus", mfg: "OnePlus", model: "HD1910", os: "11", api: 30, rom: "RKQ1.201022.002 release-keys" },
+  { brand: "OnePlus", mfg: "OnePlus", model: "GM1900", os: "11", api: 30, rom: "RKQ1.201022.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 6", os: "13", api: 33, rom: "TP1A.221005.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 6a", os: "13", api: 33, rom: "TQ1A.230205.002 release-keys" },
+  { brand: "google", mfg: "Google", model: "Pixel 7 Pro", os: "14", api: 34, rom: "UP1A.231005.007 release-keys" },
+  { brand: "HUAWEI", mfg: "HUAWEI", model: "VOG-TL00", os: "10", api: 29, rom: "HUAWEIVOG-TL00 10.1.0 release-keys" },
+  { brand: "HUAWEI", mfg: "HUAWEI", model: "LIO-AN00", os: "10", api: 29, rom: "HUAWEILIO-AN00 10.1.0 release-keys" },
+  { brand: "OPPO", mfg: "OPPO", model: "PCLM10", os: "11", api: 30, rom: "RKQ1.200928.002 release-keys" },
+  { brand: "vivo", mfg: "vivo", model: "V1921A", os: "11", api: 30, rom: "RP1A.200720.012 release-keys" },
+  { brand: "realme", mfg: "realme", model: "RMX1931", os: "11", api: 30, rom: "RKQ1.200928.002 release-keys" },
+  { brand: "HONOR", mfg: "HUAWEI", model: "Honor10", os: "10", api: 29, rom: "HONORCOL-AL10 10.0.0 release-keys" },
+  { brand: "POCO", mfg: "Xiaomi", model: "POCO F1", os: "10", api: 29, rom: "QKQ1.190828.002 release-keys" },
 ];
 
 const DEVICE_VALUE = {
@@ -107,31 +114,27 @@ function ipv6UniqueLocal() {
 }
 
 function generateDeviceRegisterBody() {
-  const osInfo = randomItem(ANDROID_VERSIONS);
-  const deviceBrand = randomItem(DEVICE_BRANDS);
+  const profile = randomItem(DEVICE_PROFILES);
   const genTime = Date.now();
-  const romVersion =
-    "coloros__" +
-    randomHex(4).toUpperCase() +
-    "." +
-    String(randomInt(1e6)).padStart(6, "0") +
-    "." +
-    String(randomInt(1e8)).padStart(8, "0") +
-    " release-keys";
 
   return {
     magic_tag: "ss_app_log",
     header: {
       display_name: "番茄免费小说",
       aid: 1967,
+      app_name: "novelapp",
+      app_version: "7.0.1.32",
+      version_code: 70132,
+      update_version_code: 70132,
+      manifest_version_code: 70132,
       channel: "43536163a",
       package: "com.dragon.read",
       sdk_version: "3.7.0-rc.25-fanqie-xiaoshuo",
       sdk_target_version: 29,
       git_hash: "711d1a7",
-      density_dpi: 240,
-      display_density: "hdpi",
-      resolution: "720x1280",
+      density_dpi: 440,
+      display_density: "xxhdpi",
+      resolution: "1080x2400",
       language: "zh",
       timezone: 8,
       access: "wifi",
@@ -145,27 +148,27 @@ function generateDeviceRegisterBody() {
       sim_serial_number: [],
       oaid_may_support: false,
       device_platform: "android",
-      custom: { host_bit: 32, dragon_device_type: 0 },
+      custom: { host_bit: 64, dragon_device_type: 0 },
       pre_installed_channel: "",
       is_system_app: 0,
       sdk_flavor: "china",
       guest_mode: 0,
       os: "Android",
-      os_version: osInfo.version,
-      os_api: osInfo.api,
-      device_model: randomItem(DEVICE_MODELS),
-      device_brand: deviceBrand,
-      device_manufacturer: deviceBrand,
+      os_version: profile.os,
+      os_api: profile.api,
+      device_model: profile.model,
+      device_brand: profile.brand,
+      device_manufacturer: profile.mfg,
       cpu_abi: "arm64-v8a",
       release_build: randomHex(7),
       cdid: uuid(),
       sig_hash: "a4a27c2633195374c15651ffc3c4a497",
-      openudid: randomHex(20),
+      openudid: randomHex(16),
       clientudid: uuid(),
       req_id: uuid(),
       rom: randomHex(14).toUpperCase(),
-      rom_version: romVersion,
-      apk_first_install_time: genTime - randomInt(365) * 864e5,
+      rom_version: profile.rom,
+      apk_first_install_time: genTime - (30 + randomInt(300)) * 864e5,
       ipv6_list: [
         { type: "client_anpi", value: "::1" },
         { type: "client_anpi", value: ipv6UniqueLocal() },
@@ -367,50 +370,60 @@ export class DeviceManager {
   async registerDevice() {
     const body = generateDeviceRegisterBody();
     const encrypted = await encryptDeviceRegister(new TextEncoder().encode(JSON.stringify(body)).buffer);
-    const res = await this.fetch(REGISTER_URL, {
-      method: "POST",
-      headers: {
-        "User-Agent": "okhttp/4.10.0",
-        "Content-Type": "application/octet-stream; tt-data=a",
-      },
-      body: encrypted,
-    });
-    const text = await res.text();
-    if (res.status !== 200) {
-      throw new Error(`设备注册失败: HTTP ${res.status} ${res.statusText}`);
+    let lastError = null;
+    for (const regUrl of REGISTER_URLS) {
+      try {
+        const res = await this.fetch(regUrl, {
+          method: "POST",
+          headers: {
+            "User-Agent": "okhttp/4.10.0",
+            "Content-Type": "application/octet-stream; tt-data=a",
+          },
+          body: encrypted,
+        });
+        const text = await res.text();
+        if (res.status !== 200) {
+          lastError = new Error(`设备注册失败: HTTP ${res.status} ${res.statusText}`);
+          continue;
+        }
+        const json = JSON.parse(text);
+        if (!json?.device_id || !json.device_id_str || !json.install_id_str) {
+          lastError = new Error(`设备注册失败: device_id 无效, 响应=${text.slice(0, 200)}`);
+          continue;
+        }
+        return {
+          device_id: json.device_id_str,
+          install_id: json.install_id_str,
+          device_type: body.header.device_model,
+          device_brand: body.header.device_brand,
+          registered_at: body._gen_time,
+          fingerprint: {
+            os: body.header.os,
+            os_version: body.header.os_version,
+            os_api: body.header.os_api,
+            device_model: body.header.device_model,
+            device_brand: body.header.device_brand,
+            device_manufacturer: body.header.device_manufacturer,
+            cpu_abi: body.header.cpu_abi,
+            resolution: body.header.resolution,
+            density_dpi: body.header.density_dpi,
+            rom: body.header.rom,
+            rom_version: body.header.rom_version,
+            release_build: body.header.release_build,
+            cdid: body.header.cdid,
+            openudid: body.header.openudid,
+            clientudid: body.header.clientudid,
+            req_id: body.header.req_id,
+            sig_hash: body.header.sig_hash,
+            ipv6_list: body.header.ipv6_list.map((it) => it.value),
+            apk_first_install_time: body.header.apk_first_install_time,
+          },
+        };
+      } catch (err) {
+        lastError = err;
+      }
     }
-    const json = JSON.parse(text);
-    if (!json?.device_id || !json.device_id_str || !json.install_id_str) {
-      throw new Error(`设备注册失败: device_id 无效, 响应=${text.slice(0, 200)}`);
-    }
-    return {
-      device_id: json.device_id_str,
-      install_id: json.install_id_str,
-      device_type: body.header.device_model,
-      device_brand: body.header.device_brand,
-      registered_at: body._gen_time,
-      fingerprint: {
-        os: body.header.os,
-        os_version: body.header.os_version,
-        os_api: body.header.os_api,
-        device_model: body.header.device_model,
-        device_brand: body.header.device_brand,
-        device_manufacturer: body.header.device_manufacturer,
-        cpu_abi: body.header.cpu_abi,
-        resolution: body.header.resolution,
-        density_dpi: body.header.density_dpi,
-        rom: body.header.rom,
-        rom_version: body.header.rom_version,
-        release_build: body.header.release_build,
-        cdid: body.header.cdid,
-        openudid: body.header.openudid,
-        clientudid: body.header.clientudid,
-        req_id: body.header.req_id,
-        sig_hash: body.header.sig_hash,
-        ipv6_list: body.header.ipv6_list.map((it) => it.value),
-        apk_first_install_time: body.header.apk_first_install_time,
-      },
-    };
+    throw lastError || new Error("设备注册失败");
   }
 
   async activatePremium(device) {

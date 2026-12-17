@@ -37,6 +37,16 @@ import {
 const MEDIA_HLS_MEM_CACHE = new Map();
 const MAX_MEDIA_CACHE_ENTRIES = 32;
 
+export class UpstreamError extends Error {
+  constructor(message, details = {}) {
+    super(message);
+    this.name = "UpstreamError";
+    this.status = Number.isInteger(details.httpStatus) ? details.httpStatus : 502;
+    const { httpStatus: _ignored, ...rest } = details;
+    this.details = rest;
+  }
+}
+
 function memCacheGet(key) {
   const entry = MEDIA_HLS_MEM_CACHE.get(key);
   if (!entry) return null;
@@ -637,25 +647,59 @@ export class FanqieClient {
       },
     });
     const text = await res.text();
-    return { status: res.status, ok: res.ok, text, url };
+    const contentType = res.headers?.get?.("content-type") || "";
+    const contentLength = res.headers?.get?.("content-length") || "";
+    const logId = res.headers?.get?.("x-tt-logid") || res.headers?.get?.("x-request-id") || "";
+    const responseBytes = new TextEncoder().encode(text).byteLength;
+    return {
+      status: res.status,
+      ok: res.ok,
+      text,
+      url,
+      contentType,
+      contentLength,
+      logId,
+      responseBytes,
+    };
   }
 
   async appGetJson(path, query = {}, extraHeaders = {}) {
     let res = await this._appRequestOnce(path, query, extraHeaders);
+    let retried = false;
     if (!res.text) {
       const replaced = await this.deviceManager.replaceDevice(false);
       if (replaced) {
+        retried = true;
         res = await this._appRequestOnce(path, query, extraHeaders);
       }
     }
     if (!res.text) {
-      throw new Error(`上游接口 ${path} 返回空响应 (HTTP ${res.status})`);
+      throw new UpstreamError(`上游接口 ${path} 返回空响应 (HTTP ${res.status})`, {
+        type: "upstream_empty_response",
+        upstream_path: path,
+        upstream_status: res.status,
+        content_type: res.contentType,
+        content_length: res.contentLength || String(res.responseBytes),
+        response_bytes: res.responseBytes,
+        ...(res.logId ? { request_id: res.logId } : {}),
+        retried_after_device_refresh: retried,
+        reason: "上游服务端返回 0 字节空响应体，未返回错误文本；通常表示请求未通过上游网关鉴权、签名校验或被风控拦截",
+      });
     }
     this.deviceManager.markHealthy();
     try {
       return JSON.parse(res.text);
     } catch {
-      throw new Error(`上游接口 ${path} 返回非 JSON 内容 (HTTP ${res.status})`);
+      throw new UpstreamError(`上游接口 ${path} 返回非 JSON 内容 (HTTP ${res.status})`, {
+        type: "upstream_non_json",
+        upstream_path: path,
+        upstream_status: res.status,
+        content_type: res.contentType,
+        response_bytes: res.responseBytes,
+        ...(res.logId ? { request_id: res.logId } : {}),
+        raw_preview: res.text.slice(0, 300),
+        reason: "上游服务端返回了非 JSON 格式内容",
+      });
     }
   }
 
@@ -923,7 +967,12 @@ export class FanqieClient {
 
   async getChapter(itemId, { format = "raw", origin = "" } = {}, _retry = 0) {
     if (_retry > 4) {
-      throw new Error(`获取章节正文失败(重试超限): ${itemId}`);
+      throw new UpstreamError(`获取章节正文失败(重试超限): ${itemId}`, {
+        type: "upstream_retry_exhausted",
+        upstream_path: "/reader/full/v",
+        item_id: String(itemId),
+        reason: "多次重试后上游仍未返回有效章节数据",
+      });
     }
     const keyInfo = await this.deviceManager.ensureKeyinfo();
     const resJson = await this.appGetJson("/reader/full/v", {
@@ -932,6 +981,20 @@ export class FanqieClient {
     });
     const data = resJson?.data;
     if (!data) {
+      if (_retry >= 4) {
+        throw new UpstreamError(
+          `获取章节正文失败: ${JSON.stringify(resJson).slice(0, 200)}`,
+          {
+            type: "upstream_business_error",
+            upstream_path: "/reader/full/v",
+            item_id: String(itemId),
+            upstream_code: resJson?.code,
+            upstream_message: resJson?.message || "",
+            raw_response: resJson,
+            reason: `上游接口未返回 data 字段 (code=${resJson?.code ?? "unknown"})`,
+          }
+        );
+      }
       return this.getChapter(itemId, { format, origin }, _retry + 1);
     }
 
@@ -978,7 +1041,23 @@ export class FanqieClient {
         : [];
 
     if (entries.length === 0) {
-      throw new Error(`批量获取章节失败: ${JSON.stringify(resJson).slice(0, 200)}`);
+      if (_retry === 0 && (resJson?.code === 110 || resJson?.code === 101009)) {
+        const replaced = await this.deviceManager.replaceDevice(false);
+        if (replaced) {
+          return this.getChapters(ids, { bookId, format, origin }, _retry + 1);
+        }
+      }
+      throw new UpstreamError(`批量获取章节失败: ${JSON.stringify(resJson).slice(0, 200)}`, {
+        type: "upstream_business_error",
+        upstream_path: "/reader/batch_full/v",
+        upstream_code: resJson?.code,
+        upstream_message: resJson?.message || "",
+        raw_response: resJson,
+        reason:
+          resJson?.code === 110
+            ? "上游接口返回 code=110 (ERROR)，且未附带详细错误说明；通常表示请求未通过上游网关鉴权、签名校验或被风控拒绝"
+            : `上游接口未返回有效章节数据 (code=${resJson?.code ?? "unknown"})`,
+      });
     }
 
     const localKeyver = Number(keyInfo?.keyver);

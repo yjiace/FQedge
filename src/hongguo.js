@@ -145,9 +145,9 @@ const _BRANCH0_INIT = [
 const hgTe = new TextEncoder();
 const hgTd = new TextDecoder();
 
-const rol32 = (v, n) => ((n &= 31) === 0 ? v >>> 0 : ((v << n) | (v >>> (32 - n))) >>> 0);
-const ror32 = (v, n) => ((n &= 31) === 0 ? v >>> 0 : ((v >>> n) | (v << (32 - n))) >>> 0);
-const ror64 = (v, n) => {
+const hgRol32 = (v, n) => ((n &= 31) === 0 ? v >>> 0 : ((v << n) | (v >>> (32 - n))) >>> 0);
+const hg_ror32 = (v, n) => ((n &= 31) === 0 ? v >>> 0 : ((v >>> n) | (v << (32 - n))) >>> 0);
+const hg_ror64 = (v, n) => {
   v &= 0xffffffffffffffffn;
   n = BigInt(n & 63);
   return n === 0n ? v : ((v >> n) | (v << (64n - n))) & 0xffffffffffffffffn;
@@ -158,7 +158,7 @@ const rol64 = (v, n) => {
   return n === 0n ? v : ((v << n) | (v >> (64n - n))) & 0xffffffffffffffffn;
 };
 const ror8 = (v, n) => ((n &= 7) === 0 ? v & 0xff : (((v & 0xff) >> n) | ((v & 0xff) << (8 - n))) & 0xff);
-const le32 = (v) => Uint8Array.from([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]);
+const hg_le32 = (v) => Uint8Array.from([v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff]);
 const u32le = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
 const u32be = (b, o) => ((b[o] << 24) | (b[o + 1] << 16) | (b[o + 2] << 8) | b[o + 3]) >>> 0;
 const putU32le = (b, o, v) => {
@@ -177,7 +177,7 @@ const u64le = (b, o) => new DataView(b.buffer, b.byteOffset + o, 8).getBigUint64
 const putU64le = (b, o, v) =>
   new DataView(b.buffer, b.byteOffset + o, 8).setBigUint64(0, v & 0xffffffffffffffffn, true);
 
-function concatBytes(...arrs) {
+function hg_concatBytes(...arrs) {
   return new Uint8Array(concatArrayBuffers(...arrs));
 }
 
@@ -211,15 +211,15 @@ const zigzag = (val) => {
   return v >= 0n ? (v << 1n) & 0xffffffffffffffffn : ((v << 1n) ^ -1n) & 0xffffffffffffffffn;
 };
 const protoBytes = (tag, body) =>
-  body && body.length ? concatBytes(varint((tag << 3) | 2), varint(body.length), body) : new Uint8Array(0);
-const protoEmpty = (tag) => concatBytes(varint((tag << 3) | 2), Uint8Array.from([0]));
+  body && body.length ? hg_concatBytes(varint((tag << 3) | 2), varint(body.length), body) : new Uint8Array(0);
+const protoEmpty = (tag) => hg_concatBytes(varint((tag << 3) | 2), Uint8Array.from([0]));
 const protoString = (tag, s) => protoBytes(tag, hgTe.encode(s));
-const protoSint = (tag, v) => concatBytes(varint((tag << 3) | 0), varint(zigzag(v)));
-const protoVarint = (tag, v) => concatBytes(varint((tag << 3) | 0), varint(v));
+const protoSint = (tag, v) => hg_concatBytes(varint((tag << 3) | 0), varint(zigzag(v)));
+const protoVarint = (tag, v) => hg_concatBytes(varint((tag << 3) | 0), varint(v));
 const protoFloat = (tag, v) => {
   const b = new Uint8Array(4);
   new DataView(b.buffer).setFloat32(0, v, true);
-  return concatBytes(varint((tag << 3) | 5), b);
+  return hg_concatBytes(varint((tag << 3) | 5), b);
 };
 
 function getIv(iv, data) {
@@ -260,14 +260,14 @@ function f13Tail(head) {
     if ((i & 1) === 0) h = ((h << 7) ^ cb ^ (h >>> 3) ^ h) >>> 0;
     else h = (~(((h << 11) | cb) ^ (h >>> 5) ^ h)) >>> 0;
   }
-  const out = le32(h);
+  const out = hg_le32(h);
   out[0] &= 0xdb;
   out[3] ^= 1;
   return out;
 }
 
 function f13HeadMd5(querySm3, bodyMd5, ts) {
-  const buf = concatBytes(querySm3, bodyMd5, le32(ts));
+  const buf = hg_concatBytes(querySm3, bodyMd5, hg_le32(ts));
   const w = (at) => u32le(buf, at);
   const pad = Uint8Array.from(_F13_V5_PAD.map((b) => ror8(b, (ts - 1) & 7)));
   const m = [
@@ -276,7 +276,7 @@ function f13HeadMd5(querySm3, bodyMd5, ts) {
     w(0), w(4), w(8), 0x1a0,
     w(48), w(16), w(20), w(12),
   ];
-  const iv = _F13_V5_IV.map((v) => ror32(v, (ts + 2) & 31));
+  const iv = _F13_V5_IV.map((v) => hg_ror32(v, (ts + 2) & 31));
   let [a, b, c, d] = iv;
   for (let i = 0; i < 64; i++) {
     const q = (i / 16) | 0;
@@ -285,9 +285,9 @@ function f13HeadMd5(querySm3, bodyMd5, ts) {
     else if (q === 1) f = (c ^ (d & (b ^ c))) >>> 0;
     else if (q === 2) f = (b ^ c ^ d) >>> 0;
     else f = (c ^ (b | ~d)) >>> 0;
-    const k = ror32(_F13_V5_K[i], (ts + 3 + q) & 31);
+    const k = hg_ror32(_F13_V5_K[i], (ts + 3 + q) & 31);
     const x = (a + f + m[_F13_V5_ORDER[i]] + k) >>> 0;
-    const nb = (b + rol32(x, _F13_V5_SHIFT[i])) >>> 0;
+    const nb = (b + hgRol32(x, _F13_V5_SHIFT[i])) >>> 0;
     a = d;
     d = c;
     c = b;
@@ -295,7 +295,7 @@ function f13HeadMd5(querySm3, bodyMd5, ts) {
   }
   const out = new Uint8Array(16);
   [a, b, c, d].forEach((st, idx) => {
-    const val = (((iv[idx] + st) >>> 0) ^ ror32(_F13_V5_FINAL[idx], (ts + 8) & 31)) >>> 0;
+    const val = (((iv[idx] + st) >>> 0) ^ hg_ror32(_F13_V5_FINAL[idx], (ts + 8) & 31)) >>> 0;
     putU32le(out, idx * 4, val);
   });
   return out;
@@ -304,31 +304,31 @@ function f13HeadMd5(querySm3, bodyMd5, ts) {
 function f13HeadSha(querySm3, bodyMd5, ts) {
   const seed = 0x9d4a97c2;
   const count = (seed + ts) >>> 0;
-  const table = _BRANCH0_TT.map((v) => ror32(v, count + 1));
+  const table = _BRANCH0_TT.map((v) => hg_ror32(v, count + 1));
   const shift = (count + 2) & 7;
   const pad = Uint8Array.from([0xfa, 0x45, 0x61, 0xd7].map((v) => ((v | (v << 8)) >> shift) & 0xff));
-  const data = concatBytes(querySm3, bodyMd5, le32(ts), pad, u8hex("00000000000001a0"));
+  const data = hg_concatBytes(querySm3, bodyMd5, hg_le32(ts), pad, u8hex("00000000000001a0"));
   const di = [];
   for (let i = 0; i < data.length; i += 4) di.push(u32be(data, i));
   let di0 = di[0];
   for (let i = 0; i < 112; i++) {
     const di1 = di[i + 1];
     const di14 = di[i + 14];
-    const r1 = (rol32(di1, 14) ^ rol32(di1, 25) ^ (di1 >>> 3)) >>> 0;
-    const r2 = (rol32(di14, 13) ^ rol32(di14, 15) ^ (di14 >>> 10)) >>> 0;
+    const r1 = (hgRol32(di1, 14) ^ hgRol32(di1, 25) ^ (di1 >>> 3)) >>> 0;
+    const r2 = (hgRol32(di14, 13) ^ hgRol32(di14, 15) ^ (di14 >>> 10)) >>> 0;
     di.push((di0 + di[i + 9] + r1 + r2) >>> 0);
     di0 = di1;
   }
-  const initial = _BRANCH0_INIT.map((v) => ror32(v, count));
+  const initial = _BRANCH0_INIT.map((v) => hg_ror32(v, count));
   let st = [...initial];
   const [r0, r1, r2, r3, r4, r5, r6, r7, r8, r9, r10] = [96, 1, 3, 4, 0, 6, 5, 2, 0, 7, 7];
   for (let i = 0; i < r0; i++) {
     const base = (seed + i) >>> 0;
     const w = di[base & 127];
     const n1 = (((st[r3] ^ st[r4]) & st[r1]) ^ st[r3]) >>> 0;
-    const n2 = (rol32(st[r1], 26) ^ rol32(st[r1], 21) ^ rol32(st[r1], 7)) >>> 0;
+    const n2 = (hgRol32(st[r1], 26) ^ hgRol32(st[r1], 21) ^ hgRol32(st[r1], 7)) >>> 0;
     const n4 = (w + n1 + n2 + table[base & 63] + st[r5]) >>> 0;
-    const n5 = (rol32(st[r2], 30) ^ rol32(st[r2], 19) ^ rol32(st[r2], 10)) >>> 0;
+    const n5 = (hgRol32(st[r2], 30) ^ hgRol32(st[r2], 19) ^ hgRol32(st[r2], 10)) >>> 0;
     const n6 = ((st[r2] & st[r6]) | ((st[r2] | st[r6]) & st[r7])) >>> 0;
     const n7 = (n5 + n6) >>> 0;
     const old = st[r9];
@@ -344,16 +344,16 @@ function f13HeadSha(querySm3, bodyMd5, ts) {
 }
 
 function f13V5(querySm3, bodyMd5, ts) {
-  const variant = getIv(getIv(getIv(0x20230928, querySm3), bodyMd5), le32(ts)) & 15;
+  const variant = getIv(getIv(getIv(0x20230928, querySm3), bodyMd5), hg_le32(ts)) & 15;
   let head;
   if (variant === 5) head = f13HeadMd5(querySm3, bodyMd5, ts);
   else if (variant === 12) head = f13HeadSha(querySm3, bodyMd5, ts);
   else return null;
-  return concatBytes(head, f13Tail(head));
+  return hg_concatBytes(head, f13Tail(head));
 }
 
 function heliosV5(ts, randU32) {
-  const seed = u8md5(concatBytes(le32(randU32), hgTe.encode(AID)));
+  const seed = u8md5(hg_concatBytes(hg_le32(randU32), hgTe.encode(AID)));
   const asciiHex = hgTe.encode(Array.from(seed, (b) => b.toString(16).padStart(2, "0")).join(""));
   const words = [0, 8, 16, 24].map((o) => u64le(asciiHex, o));
   const table = [words[0]];
@@ -361,25 +361,25 @@ function heliosV5(ts, randU32) {
   let b8 = words[1];
   const queue = words.slice(2);
   for (let i = 0; i < 34; i++) {
-    let x8 = (ror64(b8, 8) + b0) & 0xffffffffffffffffn;
+    let x8 = (hg_ror64(b8, 8) + b0) & 0xffffffffffffffffn;
     x8 ^= BigInt(i);
     queue.push(x8);
-    x8 ^= ror64(b0, 61);
+    x8 ^= hg_ror64(b0, 61);
     table.push(x8);
     b0 = x8;
     b8 = queue.shift();
   }
   const raw = hgTe.encode(`${ts}-${_PLAYBACK_V5_LICENSE}-${AID}`);
   const padLen = 16 - (raw.length % 16);
-  const text = concatBytes(raw, new Uint8Array(padLen).fill(padLen));
+  const text = hg_concatBytes(raw, new Uint8Array(padLen).fill(padLen));
   const out = new Uint8Array(4 + text.length);
-  out.set(le32(randU32), 0);
+  out.set(hg_le32(randU32), 0);
   for (let at = 0; at < text.length; at += 16) {
     let a = u64le(text, at);
     let b = u64le(text, at + 8);
     for (let i = 0; i < 34; i++) {
-      b = table[i] ^ ((a + ror64(b, 8)) & 0xffffffffffffffffn);
-      a = b ^ ror64(a, 61);
+      b = table[i] ^ ((a + hg_ror64(b, 8)) & 0xffffffffffffffffn);
+      a = b ^ hg_ror64(a, 61);
     }
     putU64le(out, 4 + at, a);
     putU64le(out, 4 + at + 8, b);
@@ -421,11 +421,11 @@ function xmxor(data, key) {
 }
 
 function keyHash(signKey, randU32) {
-  const digest = sm3(concatBytes(signKey, le32(randU32), signKey));
+  const digest = sm3(hg_concatBytes(signKey, hg_le32(randU32), signKey));
   const d1 = (randU32 >>> 16) & 0xff;
   let d2 = (((d1 << 11) | (randU32 >>> 24)) ^ (d1 >>> 5) ^ d1) >>> 0;
   d2 = ~d2 >>> 0;
-  return [digest, le32(d2)];
+  return [digest, hg_le32(d2)];
 }
 
 function encryptPlaybackV5(data, key, iv, ts) {
@@ -439,7 +439,7 @@ function encryptPlaybackV5(data, key, iv, ts) {
     [0, 9, 14, 3, 4, 13, 2, 15, 8, 1, 6, 11, 12, 5, 10, 7],
     [0, 9, 14, 15, 4, 13, 2, 3, 8, 1, 6, 11, 12, 5, 10, 7],
   ][word];
-  const initBytes = le32(initial);
+  const initBytes = hg_le32(initial);
   const expanded = new Uint8Array(48);
   for (let i = 0; i < 16; i++) expanded[i] = initBytes[i % 4] ^ key[i % key.length];
   let rounds = 8;
@@ -517,7 +517,7 @@ function encryptPlaybackV5(data, key, iv, ts) {
   plain[31] = 1;
   const first = aesV3(plain.slice(0, 16).map((b, i) => b ^ iv[i]));
   const second = aesV3(plain.slice(16).map((b, i) => b ^ first[i]));
-  const bits = concatBytes(first, second);
+  const bits = hg_concatBytes(first, second);
   const out = Uint8Array.from(data);
   for (let i = 0; i < 31; i++) {
     const bval = bits[i];
@@ -529,7 +529,7 @@ function encryptPlaybackV5(data, key, iv, ts) {
       }
     }
   }
-  return concatBytes(Uint8Array.from([bits[31]]), out);
+  return hg_concatBytes(Uint8Array.from([bits[31]]), out);
 }
 
 function xGorgonFlags(query, body, khronos, randU16, flags) {
@@ -537,7 +537,7 @@ function xGorgonFlags(query, body, khronos, randU16, flags) {
   const bMd5 = body ? u8md5(body) : new Uint8Array(16);
   const khBe = new Uint8Array(4);
   putU32be(khBe, 0, khronos >>> 0);
-  const inp = concatBytes(qMd5.slice(0, 4), bMd5.slice(0, 4), new Uint8Array(4), le32(_MEDUSA_V5_SDK_CODE), khBe);
+  const inp = hg_concatBytes(qMd5.slice(0, 4), bMd5.slice(0, 4), new Uint8Array(4), hg_le32(_MEDUSA_V5_SDK_CODE), khBe);
   const key = [0x4a, flags[0], 0x16, (randU16 >>> 8) & 0xff, 0x47, 0x6c, flags[1], randU16 & 0xff];
   const s = Array.from({ length: 256 }, (_, i) => i);
   let j = 0;
@@ -568,15 +568,15 @@ function xGorgonFlags(query, body, khronos, randU16, flags) {
     out[idx] = ~(revBits(nxt ^ swapped) ^ 20) & 0xff;
   }
   const prefix = Uint8Array.from([0x84, 0x04, randU16 & 0xff, (randU16 >>> 8) & 0xff, flags[0], flags[1]]);
-  return Array.from(concatBytes(prefix, out), (b) => b.toString(16).padStart(2, "0")).join("");
+  return Array.from(hg_concatBytes(prefix, out), (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 const _SIMON_KEYS = (() => {
   const k = [0, 8, 16, 24].map((o) => u64le(_ARGUS_SIGN_KEY, o));
   const z = 0x3dc94c3a046d678bn;
   for (let i = 4; i < 72; i++) {
-    let x = ror64(k[i - 1], 3) ^ k[i - 3];
-    x ^= ror64(x, 1);
+    let x = hg_ror64(k[i - 1], 3) ^ k[i - 3];
+    x ^= hg_ror64(x, 1);
     const bit = (z >> BigInt((i - 4) % 62)) & 1n;
     k.push((((~k[i - 4]) & 0xffffffffffffffffn) ^ x ^ bit ^ 3n) & 0xffffffffffffffffn);
   }
@@ -586,9 +586,9 @@ const _SIMON_KEYS = (() => {
 async function argusHeader(query, bodyMd5, ts, nonce, aid, deviceId, installId) {
   const bodyHash = sm3(bodyMd5);
   const queryHash = sm3(query ? hgTe.encode(query) : new Uint8Array(16));
-  const counters = concatBytes(protoVarint(1, 1), protoVarint(2, 1), protoVarint(3, 1), protoVarint(7, 0xc792eccc));
-  const device = concatBytes(protoString(1, "NX551J"), protoVarint(2, 8196), protoVarint(4, 0x80e0d800));
-  const bean = concatBytes(
+  const counters = hg_concatBytes(protoVarint(1, 1), protoVarint(2, 1), protoVarint(3, 1), protoVarint(7, 0xc792eccc));
+  const device = hg_concatBytes(protoString(1, "NX551J"), protoVarint(2, 8196), protoVarint(4, 0x80e0d800));
+  const bean = hg_concatBytes(
     protoVarint(1, 1077940818),
     protoVarint(2, 2),
     protoVarint(3, nonce >>> 0),
@@ -613,7 +613,7 @@ async function argusHeader(query, bodyMd5, ts, nonce, aid, deviceId, installId) 
 
   // Zero-copy manual PKCS7 padding before Simon block pass
   const pad = 16 - (bean.length % 16);
-  const plain = concatBytes(bean, new Uint8Array(pad).fill(pad));
+  const plain = hg_concatBytes(bean, new Uint8Array(pad).fill(pad));
   for (let at = 0; at < plain.length; at += 16) {
     let a = u64le(plain, at);
     let b = u64le(plain, at + 8);
@@ -625,23 +625,23 @@ async function argusHeader(query, bodyMd5, ts, nonce, aid, deviceId, installId) 
     putU64le(plain, at, a);
     putU64le(plain, at + 8, b);
   }
-  const frame = concatBytes(_ARGUS_MASK, plain, _ARGUS_TAIL);
+  const frame = hg_concatBytes(_ARGUS_MASK, plain, _ARGUS_TAIL);
   for (let i = _ARGUS_MASK.length; i < frame.length; i++) {
     frame[i] ^= _ARGUS_MASK[i % _ARGUS_MASK.length];
   }
   frame.reverse();
-  const encrypted = await aesCbcEncryptPkcs7(_ARGUS_AES_KEY, _ARGUS_AES_IV, concatBytes(frame, hgTe.encode("ao")));
-  return b64encode(concatBytes(Uint8Array.from([0xf2, 0x81]), encrypted));
+  const encrypted = await aesCbcEncryptPkcs7(_ARGUS_AES_KEY, _ARGUS_AES_IV, hg_concatBytes(frame, hgTe.encode("ao")));
+  return b64encode(hg_concatBytes(Uint8Array.from([0xf2, 0x81]), encrypted));
 }
 
 function ladonHeader(ts, nonce, aid) {
-  const seed = le32(nonce);
-  const hexKey = hgTe.encode(md5(concatBytes(seed, hgTe.encode(aid))));
+  const seed = hg_le32(nonce);
+  const hexKey = hgTe.encode(md5(hg_concatBytes(seed, hgTe.encode(aid))));
   let [k, p0, p1, p2] = [0, 8, 16, 24].map((o) => u64le(hexKey, o));
   const keys = [];
   for (let i = 0; i < 34; i++) {
     keys.push(k);
-    const x = ((ror64(p0, 8) + k) & 0xffffffffffffffffn) ^ BigInt(i);
+    const x = ((hg_ror64(p0, 8) + k) & 0xffffffffffffffffn) ^ BigInt(i);
     p0 = p1;
     p1 = p2;
     p2 = x;
@@ -649,18 +649,18 @@ function ladonHeader(ts, nonce, aid) {
   }
   const raw = hgTe.encode(`${ts}-${_PLAYBACK_LICENSE_ID}-${aid}`);
   const pad = 16 - (raw.length % 16);
-  const plain = concatBytes(raw, new Uint8Array(pad).fill(pad));
+  const plain = hg_concatBytes(raw, new Uint8Array(pad).fill(pad));
   for (let at = 0; at < plain.length; at += 16) {
     let a = u64le(plain, at);
     let b = u64le(plain, at + 8);
     for (const rk of keys) {
-      b = rk ^ ((a + ror64(b, 8)) & 0xffffffffffffffffn);
+      b = rk ^ ((a + hg_ror64(b, 8)) & 0xffffffffffffffffn);
       a = b ^ rol64(a, 3);
     }
     putU64le(plain, at, a);
     putU64le(plain, at + 8, b);
   }
-  return b64encode(concatBytes(seed, plain));
+  return b64encode(hg_concatBytes(seed, plain));
 }
 
 async function assembleMedusaV5(querySm3, digest, ts, deviceId, query, rndMsg, rndKey, rndPacked, launchMs) {
@@ -678,8 +678,8 @@ async function assembleMedusaV5(querySm3, digest, ts, deviceId, query, rndMsg, r
   const installMs = _MEDUSA_INSTALL_ANCHOR - day - pick(4, 20 * day);
   const uptime = Math.max(1, ts - Math.floor(launchMs / 1000));
   const nowMs = ts * 1000 + (rndMsg % 1000);
-  const counters = concatBytes(protoSint(1, 25), protoSint(2, 5), protoSint(3, 694367), protoSint(5, 694367));
-  const devBlock = concatBytes(
+  const counters = hg_concatBytes(protoSint(1, 25), protoSint(2, 5), protoSint(3, 694367), protoSint(5, 694367));
+  const devBlock = hg_concatBytes(
     protoSint(1, 1), protoString(3, AID), protoString(4, deviceId), protoString(5, _NOT_SET),
     protoString(6, _NO_PERM), protoSint(7, _NO_PERM_INT), protoSint(8, _NO_PERM_INT), protoSint(9, 2),
     protoSint(10, _NO_PERM_INT), protoString(11, _NOT_SET), protoString(12, "Asia/Shanghai,8"), protoString(13, "zh_CN"),
@@ -691,7 +691,7 @@ async function assembleMedusaV5(querySm3, digest, ts, deviceId, query, rndMsg, r
     protoString(33, _NOT_SET), protoString(34, _NOT_SET), protoString(35, brand), protoString(36, _NOT_SET),
     protoSint(38, 3), protoSint(40, launchMs)
   );
-  const envBlock = concatBytes(
+  const envBlock = hg_concatBytes(
     protoSint(1, uptime), protoString(6, _MEDUSA_V5_ENV_VERSION), protoSint(7, 12345), protoString(8, HG_DEFAULT_DEVICE.channel),
     protoBytes(12, devBlock), protoEmpty(13), protoString(14, appVerStr), protoSint(15, 750),
     protoSint(18, ts + 766353820), protoSint(19, ts + 16), protoSint(20, ts - 1072050540)
@@ -703,7 +703,7 @@ async function assembleMedusaV5(querySm3, digest, ts, deviceId, query, rndMsg, r
     dyn: "", do: 0, tk: true,
   });
   const flags = _MEDUSA_DEVICE_FLAGS;
-  const message = concatBytes(
+  const message = hg_concatBytes(
     protoBytes(1, _PLAYBACK_V5_MAGIC), protoSint(2, _MEDUSA_V5_VERSION), protoSint(3, rndMsg),
     protoString(4, AID), protoString(5, deviceId), protoString(6, _PLAYBACK_V5_LICENSE),
     protoString(7, appVerStr), protoString(8, _MEDUSA_V5_SDK_VERSION), protoSint(9, _MEDUSA_V5_SDK_CODE),
@@ -712,20 +712,20 @@ async function assembleMedusaV5(querySm3, digest, ts, deviceId, query, rndMsg, r
     protoBytes(23, envBlock), protoString(24, envJson)
   );
   const [khash, seed] = keyHash(_PLAYBACK_V5_SIGN_KEY, rndKey);
-  const transformed = concatBytes(flags, xmxor(message, khash));
+  const transformed = hg_concatBytes(flags, xmxor(message, khash));
   transformed.reverse();
   for (let i = 0; i < transformed.length; i++) transformed[i] ^= seed[(~i) & 3];
   const check = (0x18000001 | ((querySm3[0] & 63) << 14) | ((digest[0] & 63) << 8)) >>> 0;
-  const packed = concatBytes(
-    Uint8Array.from([_MEDUSA_V5_PACKED_HEAD]), le32(rndPacked), le32(check), transformed,
+  const packed = hg_concatBytes(
+    Uint8Array.from([_MEDUSA_V5_PACKED_HEAD]), hg_le32(rndPacked), hg_le32(check), transformed,
     Uint8Array.from([(rndKey >>> 16) & 0xff, (rndKey >>> 24) & 0xff])
   );
   const aesKey = u8md5(_PLAYBACK_V5_SIGN_KEY.slice(0, 16));
   const aesIv = u8md5(_PLAYBACK_V5_SIGN_KEY.slice(16));
   const encrypted = encryptPlaybackV5(packed, aesKey, aesIv, ts);
-  const prefix = concatBytes(le32(_MEDUSA_V5_VERSION), _PLAYBACK_V5_MAGIC);
+  const prefix = hg_concatBytes(hg_le32(_MEDUSA_V5_VERSION), _PLAYBACK_V5_MAGIC);
   for (let i = 0; i < prefix.length; i++) prefix[i] ^= (ts >>> ((i & 3) * 8)) & 0xff;
-  const wire = concatBytes(prefix, Uint8Array.from([rndKey & 0xff, (rndKey >>> 8) & 0xff, 0, 1]), encrypted);
+  const wire = hg_concatBytes(prefix, Uint8Array.from([rndKey & 0xff, (rndKey >>> 8) & 0xff, 0, 1]), encrypted);
   return b64encode(wire);
 }
 
@@ -797,7 +797,7 @@ export async function decodePlaybackUrl(value, keySeed = "") {
     }
     if (!seedBytes.length) return null;
     const first = new Uint8Array(await hash.sha512bytes(seedBytes));
-    const keyIv = new Uint8Array(await hash.sha512bytes(concatBytes(first, _TT_ENCRYPT_CONSTANT)));
+    const keyIv = new Uint8Array(await hash.sha512bytes(hg_concatBytes(first, _TT_ENCRYPT_CONSTANT)));
     raw = await aesCbcDecryptPkcs7(keyIv.slice(0, 16), keyIv.slice(16, 32), raw.slice(4));
   }
   const decoded = hgTd.decode(raw).replace(/\0+$/g, "").trim();
@@ -948,10 +948,10 @@ export class HongguoClient {
     const payload = hgTe.encode(`{"magic_tag":"ss_app_log","header":${JSON.stringify(header)},"_gen_time":${nowMs}}`);
     const gzPayload = new Uint8Array(await gzip(payload));
     const prefixHash = new Uint8Array(await hash.sha512bytes(_TT_ENCRYPT_PREFIX));
-    const keyIv = new Uint8Array(await hash.sha512bytes(concatBytes(prefixHash, _TT_ENCRYPT_CONSTANT)));
+    const keyIv = new Uint8Array(await hash.sha512bytes(hg_concatBytes(prefixHash, _TT_ENCRYPT_CONSTANT)));
     const digest = new Uint8Array(await hash.sha512bytes(gzPayload));
-    const encrypted = await aesCbcEncryptPkcs7(keyIv.slice(0, 16), keyIv.slice(16, 32), concatBytes(digest, gzPayload));
-    const body = concatBytes(u8hex("746305100000"), _TT_ENCRYPT_PREFIX, encrypted);
+    const encrypted = await aesCbcEncryptPkcs7(keyIv.slice(0, 16), keyIv.slice(16, 32), hg_concatBytes(digest, gzPayload));
+    const body = hg_concatBytes(u8hex("746305100000"), _TT_ENCRYPT_PREFIX, encrypted);
 
     const res = await this.fetch(`${REGISTER_ORIGIN}${PATH_REGISTER}?req_id=${profile.req_id}&tt_data=a`, {
       method: "POST",

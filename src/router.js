@@ -28,8 +28,12 @@ function ok(data, extraHeaders = {}) {
   return jsonResponse({ code: 0, message: "ok", data }, 200, extraHeaders);
 }
 
-function fail(message, status = 400, code = status) {
-  return jsonResponse({ code, message, data: null }, status);
+function fail(message, status = 400, code = status, errorDetails = undefined) {
+  const payload = { code, message, data: null };
+  if (errorDetails && typeof errorDetails === "object") {
+    payload.error = errorDetails;
+  }
+  return jsonResponse(payload, status);
 }
 
 function checkApiKey(request, url, env) {
@@ -62,6 +66,7 @@ export function getApiManifest() {
     source: "番茄小说助手.js -> EdgeOne Web API",
     endpoints: [
       { method: "GET", path: "/api/health", description: "健康检查与设备状态" },
+      { method: "GET", path: "/api/direct/chapter", params: "item_id", description: "方案 2B 本机直连书源的章节定位（仅回显 item_id，正文由手机本地直连解密）" },
       { method: "GET", path: "/api/device/info", params: "init=0|1", description: "当前注册设备与完整硬件指纹信息" },
       { method: "POST", path: "/api/device/refresh", description: "强制重新注册匿名设备与密钥" },
       { method: "GET", path: "/api/search", aliases: ["/search"], params: "query, passback|page, tab_type(1|2|3|5|8|11|19), type(novel|audio|comic|drama|manju), selected_items, raw" },
@@ -105,6 +110,24 @@ export async function handleRequest(request, env = {}, options = {}) {
   // Public info/health check
   if (path === "/api" || path === "/api/index") {
     return ok(getApiManifest());
+  }
+
+  // Lightweight chapter locator for the 2B direct-connect Legado source.
+  // Legado (OkHttp) rejects data: URLs, so chapter URLs point here; the body just echoes item_id
+  // and the actual signed fetch + decryption runs on the phone.
+  if (path === "/api/direct/chapter") {
+    const itemId = (url.searchParams.get("item_id") || "").trim();
+    if (!/^[0-9]{1,30}$/.test(itemId)) {
+      return fail("缺少或无效的 item_id", 400);
+    }
+    return new Response(JSON.stringify({ code: 0, message: "success", item_id: itemId, data: { item_id: itemId } }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json; charset=utf-8",
+        "Cache-Control": "public, max-age=31536000, immutable",
+        ...CORS_HEADERS,
+      },
+    });
   }
 
   // Public Client Distribution Endpoints (Legado Book Sources & Tampermonkey Userscript)
@@ -568,6 +591,8 @@ export async function handleRequest(request, env = {}, options = {}) {
     return fail(`未找到接口路由: ${path}`, 404);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    return fail(message || "服务器内部错误", 502);
+    const details = err && typeof err === "object" && err.details ? err.details : undefined;
+    const status = err && typeof err === "object" && Number.isInteger(err.status) ? err.status : 502;
+    return fail(message || "服务器内部错误", status, status, details);
   }
 }

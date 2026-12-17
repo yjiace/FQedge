@@ -1476,7 +1476,7 @@ test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-
     return vm.runInContext(scriptCode, vm.createContext(child));
   }
 
-  // 7. End-to-end TOC -> data:;base64 decode -> Content fetch & decrypt (Chapter 1)
+  // 7. End-to-end TOC -> http chapter locator -> Content fetch & decrypt (Chapter 1)
   const mockCatalogJson = JSON.stringify({
     code: 0,
     data: {
@@ -1500,11 +1500,11 @@ test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-
   const tocItems = runRuleInChildScope(tocScript, { result: mockCatalogJson });
   assert.equal(tocItems.length, 5); // 2 volume headers + 3 chapters
   assert.equal(tocItems[0].isVolume, true);
-  assert.ok(tocItems[1].url.startsWith("data:;base64,"), "chapter URL must be a clean data:;base64 URI");
+  assert.ok(/^https:\/\/custom-edge\.example\.com\/api\/direct\/chapter\?item_id=7173216089122439711$/.test(tocItems[1].url), "chapter URL must be an http(s) EdgeOne locator (Legado OkHttp rejects data: URIs)");
   assert.equal(tocItems[1].url.includes("<js>"), false);
 
-  // Simulate Legado's AnalyzeUrl decoding `data:;base64,...` into `result`
-  const decodeDataUri = (u) => Buffer.from(u.slice("data:;base64,".length), "base64").toString("utf8");
+  // Simulate Legado fetching the EdgeOne /api/direct/chapter locator into `result`
+  const decodeDataUri = (u) => JSON.stringify({ code: 0, item_id: new URL(u).searchParams.get("item_id") });
   const ch1Text = runRuleInChildScope(contentScript, {
     result: decodeDataUri(tocItems[1].url),
     baseUrl: tocItems[1].url,
@@ -1554,4 +1554,83 @@ test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-
   assert.match(toasts.join("\n"), /本机尚未注册直连设备/);
   assert.equal(JSON.parse(sourceVar)._fq_direct_device, undefined);
   assert.deepEqual(JSON.parse(sourceVar).volume, { status: true, mode: 1 });
+});
+
+test("router & client: returns structured upstream error details on empty response and business error", async () => {
+  const chapterKeyBytes = new Uint8Array(16).fill(0x7a);
+  const keyRespIv = new Uint8Array(16).fill(0x22);
+  const encryptedKeyForClient = await encryptAesCbc(SHARED_KEY, keyRespIv, chapterKeyBytes);
+
+  const mockFetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/device_register")) {
+      return new Response(JSON.stringify({
+        device_id: 9876543210,
+        device_id_str: "9876543210",
+        install_id_str: "1234567890",
+      }));
+    }
+    if (u.pathname.includes("/privilege/add")) {
+      return new Response(JSON.stringify({ code: 0, data: { expire_time: "2099-01-01" } }));
+    }
+    if (u.pathname.includes("/crypt/registerkey")) {
+      return new Response(JSON.stringify({ code: 0, data: { key: encryptedKeyForClient, keyver: 7 } }));
+    }
+    if (u.pathname.includes("/reader/full/v")) {
+      return new Response("", {
+        status: 200,
+        headers: {
+          "content-type": "application/json",
+          "content-length": "0",
+          "x-tt-logid": "mock-log-id-001",
+        },
+      });
+    }
+    if (u.pathname.includes("/reader/batch_full/v")) {
+      return new Response(JSON.stringify({ code: 110, data: {}, message: "ERROR" }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }
+    return new Response("not found", { status: 404 });
+  };
+
+  const dm = new DeviceManager({}, mockFetch);
+
+  const r1 = await handleRequest(
+    new Request("https://example.test/api/chapter/content?item_id=7173216089122439711&format=both"),
+    {},
+    { fetch: mockFetch, deviceManager: dm }
+  );
+  assert.equal(r1.status, 502);
+  const j1 = await r1.json();
+  assert.equal(j1.code, 502);
+  assert.equal(j1.data, null);
+  assert.match(j1.message, /返回空响应/);
+  assert.equal(j1.error.type, "upstream_empty_response");
+  assert.equal(j1.error.upstream_path, "/reader/full/v");
+  assert.equal(j1.error.upstream_status, 200);
+  assert.equal(j1.error.response_bytes, 0);
+  assert.equal(j1.error.request_id, "mock-log-id-001");
+  assert.ok(j1.error.reason.length > 0);
+
+  const r2 = await handleRequest(
+    new Request("https://example.test/api/chapter/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ item_ids: ["7173216089122439711"], format: "text" }),
+    }),
+    {},
+    { fetch: mockFetch, deviceManager: dm }
+  );
+  assert.equal(r2.status, 502);
+  const j2 = await r2.json();
+  assert.equal(j2.code, 502);
+  assert.equal(j2.data, null);
+  assert.equal(j2.error.type, "upstream_business_error");
+  assert.equal(j2.error.upstream_path, "/reader/batch_full/v");
+  assert.equal(j2.error.upstream_code, 110);
+  assert.equal(j2.error.upstream_message, "ERROR");
+  assert.deepEqual(j2.error.raw_response, { code: 110, data: {}, message: "ERROR" });
+  assert.ok(j2.error.reason.includes("code=110"));
 });
