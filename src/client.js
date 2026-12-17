@@ -822,9 +822,24 @@ export class FanqieClient {
   }
 
   async getCatalog(bookId, { raw = false } = {}) {
-    let [catalogRaw, allItemIds, rawResp] = await this._getCatalogApp(bookId);
+    let catalogRaw = null;
+    let allItemIds = null;
+    let rawResp = null;
+    let appErr = null;
+    try {
+      [catalogRaw, allItemIds, rawResp] = await this._getCatalogApp(bookId);
+    } catch (err) {
+      appErr = err;
+    }
     if (!catalogRaw || !allItemIds) {
-      [catalogRaw, allItemIds, rawResp] = await this._getCatalogWeb(bookId);
+      try {
+        [catalogRaw, allItemIds, rawResp] = await this._getCatalogWeb(bookId);
+      } catch (webErr) {
+        if (appErr && !raw) {
+          throw new Error(`获取目录失败(${bookId}): App(${appErr.message}); Web(${webErr.message})`);
+        }
+        throw webErr;
+      }
     }
     if (raw) return rawResp;
     if (!catalogRaw) {

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import crypto from "node:crypto";
 import vm from "node:vm";
 import zlib from "node:zlib";
 import { readFile } from "node:fs/promises";
@@ -21,7 +22,7 @@ import {
   sm3,
   sniffImageMime,
 } from "../src/crypto.js";
-import { signRequest } from "../src/sign.js";
+import { getArgus, getLadon, signRequest } from "../src/sign.js";
 import { decryptFontText, listSupportedFonts } from "../src/font.js";
 import { formatDateTime, hdCover, htmlToPlainText, scopeCss } from "../src/text.js";
 import { DeviceManager } from "../src/device.js";
@@ -1093,4 +1094,464 @@ test("cenc & router HLS fMP4: parseMp4ForHls, decrypted seg.mp4 via Range, and /
   const seg0Res = await handleRequest(new Request("https://fq.example.com/api/audio/seg.mp4?item_id=10002&book_id=7143&tone_id=97&part=0"), env, { fetch: mockFetch });
   assert.equal(seg0Res.status, 200);
   assert.ok(upstreamRangeCount >= 2);
+});
+
+test("client: getCatalog falls back to web catalog when app catalog throws", async () => {
+  const mockFetch = async (url) => {
+    const u = new URL(url);
+    if (u.pathname.includes("/service/2/device_register")) {
+      return new Response(JSON.stringify({ device_id_str: "1234567890", install_id_str: "9876543210" }), { status: 200 });
+    }
+    if (u.pathname.includes("/bookapi/directory/all_items/v")) {
+      // Simulate EdgeOne IP risk-control empty response on App catalog endpoint
+      return new Response("", { status: 200 });
+    }
+    if (u.hostname === "fanqienovel.com" && u.pathname.includes("/api/reader/directory/detail")) {
+      return new Response(
+        JSON.stringify({
+          code: 0,
+          data: {
+            allItemIds: ["90001", "90002"],
+            volumeNameList: ["第一卷"],
+            chapterListWithVolume: [
+              [
+                { itemId: "90001", title: "第1章 兜底成功", firstPassTime: 1700000000, chapter_word_number: 2345 },
+                { itemId: "90002", title: "第2章 正常翻页", firstPassTime: 1700003600, chapter_word_number: 3456 },
+              ],
+            ],
+          },
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    }
+    return new Response("", { status: 404 });
+  };
+
+  const dm = new DeviceManager({}, mockFetch);
+  dm.currentDevice = { device_id: "1234567890", install_id: "9876543210", device_type: "P30", device_brand: "realme", manual: true };
+  const client = new FanqieClient({}, mockFetch, dm);
+  const catalog = await client.getCatalog("7143038691944959011");
+  assert.equal(catalog.total_chapters, 2);
+  assert.equal(catalog.chapter_list[0].item_id, "90001");
+  assert.equal(catalog.chapter_list[0].title, "第1章 兜底成功");
+  assert.equal(catalog.volume_list.length, 1);
+  assert.equal(catalog.volume_list[0].title, "第一卷");
+});
+
+test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-reflection ES5 crypto & full TOC->Content flow", async () => {
+  // 1. Verify /api/legado-direct.json distribution & isolation from standard /api/legado.json
+  const directRes = await handleRequest(
+    new Request("https://custom-edge.example.com/api/legado-direct.json?api_key=edge-secret-99&download=1"),
+    {}
+  );
+  assert.equal(directRes.status, 200);
+  assert.match(directRes.headers.get("content-disposition") || "", /legado-direct-source\.json/);
+  const directSources = await directRes.json();
+  assert.equal(Array.isArray(directSources), true);
+  assert.equal(directSources.length, 1);
+  const src = directSources[0];
+  assert.equal(src.bookSourceUrl, "https://custom-edge.example.com#direct");
+  assert.match(src.bookSourceName, /本机直连/);
+  assert.equal(JSON.parse(src.header)["X-API-Key"], "edge-secret-99");
+  assert.ok(src.searchUrl.startsWith("https://custom-edge.example.com/api/search"));
+  assert.ok(src.jsLib.includes('var FQ_EDGE_BASE = "https://custom-edge.example.com"'));
+
+  const stdSources = await (await handleRequest(new Request("https://custom-edge.example.com/api/legado.json"), {})).json();
+  assert.equal(stdSources[0].bookSourceUrl, "https://custom-edge.example.com");
+  assert.equal(stdSources[0].jsLib, undefined);
+
+  // 2. Verify Rhino 1.7.x ES5 & RhinoClassShutter zero-reflection constraints
+  const jsLibNoComments = src.jsLib.replace(/\/\/[^\n]*/g, "");
+  assert.equal(/\d+n\b/.test(jsLibNoComments), false, "jsLib must not use BigInt literals");
+  assert.equal(/=>/.test(jsLibNoComments), false, "jsLib must not use arrow functions");
+  assert.equal(/\b(async|await)\b/.test(jsLibNoComments), false, "jsLib must not use async/await");
+  assert.equal(/java\.lang\.reflect/i.test(jsLibNoComments), false, "jsLib must NEVER use java.lang.reflect.* (blocked by RhinoClassShutter)");
+  assert.equal(/java\.lang\.Thread/i.test(jsLibNoComments), false, "jsLib must NEVER use java.lang.Thread");
+  assert.equal(/javax\.crypto/i.test(jsLibNoComments), false, "jsLib must not depend on Packages.javax.crypto");
+  assert.equal(/java\.security\.MessageDigest/i.test(jsLibNoComments), false, "jsLib must not depend on Packages.java.security.MessageDigest");
+  assert.equal(
+    /(^|[^.\w])(java|javax|android)\./.test(jsLibNoComments),
+    false,
+    "jsLib must access JVM/Android classes via Packages.* to avoid colliding with Legado's java helper"
+  );
+
+  // 3. Extract <js>...</js> using Legado's REAL non-greedy JS_PATTERN regex!
+  //    This catches any accidental nested `</js>` inside string literals (Bug #1).
+  function extractLegadoJsBlock(ruleStr, label) {
+    const matches = [...String(ruleStr).matchAll(/<js>([\s\S]*?)<\/js>/gi)];
+    assert.equal(matches.length, 1, `${label} must contain exactly one <js>...</js> block`);
+    assert.equal(
+      matches[0][0].trim(),
+      String(ruleStr).trim(),
+      `${label} was truncated prematurely by an inner </js> tag!`
+    );
+    return matches[0][1];
+  }
+
+  const tocScript = extractLegadoJsBlock(src.ruleToc.chapterList, "ruleToc.chapterList");
+  const contentScript = extractLegadoJsBlock(src.ruleContent.content, "ruleContent.content");
+  new vm.Script(src.jsLib);
+  new vm.Script(src.loginUrl);
+  new vm.Script(src.exploreUrl.replace(/^@js:\r?\n/, ""));
+  new vm.Script(tocScript);
+  new vm.Script(contentScript);
+
+  // 4. Simulate Legado's REAL sealed shareScope + OkHttp3 (NO java.lang.reflect, NO javax.crypto, NO source/cache/java in shareScope!)
+  const toSignedByteArr = (buf) => {
+    const out = new Int8Array(buf.length);
+    for (let i = 0; i < buf.length; i++) out[i] = buf[i] > 127 ? buf[i] - 256 : buf[i];
+    return out;
+  };
+  const fromSignedByteArr = (jb) => {
+    const out = Buffer.alloc(jb.length);
+    for (let i = 0; i < jb.length; i++) out[i] = jb[i] & 0xff;
+    return out;
+  };
+
+  const chapterKeyBytes = crypto.randomBytes(16);
+  const chapterIvBytes = crypto.randomBytes(16);
+  const chapterHtml =
+    "<article><h1>第1章 本地直连</h1><p>这是手机本地纯 ES5 解密的正文内容！包含中文、标点、Emoji😀与长段落测试：" +
+    "番茄小说本机直连签名与解密测试内容。".repeat(30) +
+    "</p></article>";
+  // Use real zlib.gzipSync (dynamic Huffman blocks!)
+  const chapterGzipped = zlib.gzipSync(Buffer.from(chapterHtml, "utf8"));
+  const chCipher = crypto.createCipheriv("aes-128-cbc", chapterKeyBytes, chapterIvBytes);
+  const chEncryptedB64 = Buffer.concat([
+    chapterIvBytes,
+    chCipher.update(chapterGzipped),
+    chCipher.final(),
+  ]).toString("base64");
+
+  const regKeyIv = crypto.randomBytes(16);
+  const rkCipher = crypto.createCipheriv("aes-128-cbc", Buffer.from(SHARED_KEY), regKeyIv);
+  const regKeyEncryptedB64 = Buffer.concat([
+    regKeyIv,
+    rkCipher.update(chapterKeyBytes),
+    rkCipher.final(),
+  ]).toString("base64");
+
+  let registerCount = 0;
+  let keyRegCount = 0;
+  let chapterFetchCount = 0;
+  let forceInvalidOnce = false;
+
+  const mockHttpHandler = (urlStr, method, headers, bodyBuf) => {
+    const u = new URL(urlStr);
+    if (u.pathname.includes("/service/2/device_register")) {
+      registerCount++;
+      assert.deepEqual([...bodyBuf.subarray(0, 6)], [116, 99, 5, 16, 0, 0]);
+      assert.equal(headers["Content-Type"], "application/octet-stream; tt-data=a");
+      // Also verify we can decrypt the pure-ES5 device_register payload using Node's native crypto & zlib!
+      const rnd = bodyBuf.subarray(6, 38);
+      const fixed = Buffer.from("TdTC5rgxYgkOUrPHpnM7pByyRiuCmrWKGWs521cXdST0m69/COjWjSanLjfBqVovHwWlGJKu8pSXMrYqOKrdWA==", "base64");
+      const h1 = crypto.createHash("sha512").update(rnd).digest();
+      const h2 = crypto.createHash("sha512").update(Buffer.concat([h1, fixed])).digest();
+      const dec = crypto.createDecipheriv("aes-128-cbc", h2.subarray(0, 16), h2.subarray(16, 32));
+      const hashedData = Buffer.concat([dec.update(bodyBuf.subarray(38)), dec.final()]);
+      const compSha = hashedData.subarray(0, 64);
+      const compBuf = hashedData.subarray(64);
+      assert.deepEqual(compSha, crypto.createHash("sha512").update(compBuf).digest());
+      const regJson = JSON.parse(zlib.gunzipSync(compBuf).toString("utf8"));
+      assert.equal(regJson.magic_tag, "ss_app_log");
+      assert.equal(regJson.header.device_brand, "Xiaomi");
+      assert.equal(regJson.header.device_model, "23116PN5BC");
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify({ device_id_str: "7398123456789012345", install_id_str: "7398123456789099999" })),
+      };
+    }
+    if (u.pathname.includes("/reading/user/privilege/add/v")) {
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["X-SS-STUB"]);
+      return { status: 200, body: Buffer.from(JSON.stringify({ code: 0, data: { expire_time: "1899999999" } })) };
+    }
+    if (u.pathname.includes("/reading/crypt/registerkey")) {
+      keyRegCount++;
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["X-SS-STUB"]);
+      const isGzip = (headers["Content-Encoding"] || "").toLowerCase() === "gzip";
+      const plainJsonStr = isGzip ? zlib.gunzipSync(bodyBuf).toString("utf8") : bodyBuf.toString("utf8");
+      const parsedBody = JSON.parse(plainJsonStr);
+      const rawContent = Buffer.from(parsedBody.content, "base64");
+      const dec = crypto.createDecipheriv("aes-128-cbc", Buffer.from(SHARED_KEY), rawContent.subarray(0, 16));
+      const plainIdBytes = Buffer.concat([dec.update(rawContent.subarray(16)), dec.final()]);
+      const expectedLen = isGzip ? 16 : 8;
+      const expectedLE = Buffer.alloc(expectedLen);
+      let idVal = BigInt("7398123456789012345");
+      for (let i = 0; i < expectedLen; i++) {
+        expectedLE[i] = Number(idVal & 0xffn);
+        idVal >>= 8n;
+      }
+      assert.deepEqual(plainIdBytes, expectedLE);
+      return {
+        status: 200,
+        body: Buffer.from(JSON.stringify({ code: 0, data: { key: regKeyEncryptedB64, keyver: 9 } })),
+      };
+    }
+    if (u.pathname.includes("/reading/reader/full/v")) {
+      chapterFetchCount++;
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["x-khronos"]);
+      assert.equal(headers["User-Agent"], "com.dragon.read");
+      if (forceInvalidOnce) {
+        forceInvalidOnce = false;
+        return {
+          status: 200,
+          body: Buffer.from(
+            JSON.stringify({
+              code: 0,
+              data: { content: "Invalid", key_version: 9, novel_data: { title: "第1章 本地直连" } },
+            })
+          ),
+        };
+      }
+      return {
+        status: 200,
+        body: Buffer.from(
+          JSON.stringify({
+            code: 0,
+            data: {
+              content: chEncryptedB64,
+              compress_status: 1,
+              key_version: 9,
+              novel_data: { title: "第1章 本地直连" },
+            },
+          })
+        ),
+      };
+    }
+    return { status: 404, body: Buffer.from("") };
+  };
+
+  // Minimal Packages: ONLY okhttp3 + android.os.Build (ZERO java.lang.reflect, ZERO javax.crypto, ZERO java.security, ZERO java.util.zip!)
+  const Packages = {
+    okhttp3: {
+      MediaType: { parse: (s) => ({ str: String(s) }) },
+      RequestBody: {
+        create: (mt, jb) => ({
+          contentType: mt.str,
+          bytes: fromSignedByteArr(jb),
+        }),
+      },
+      Request: {
+        Builder: function Builder() {
+          let reqUrl = "";
+          let method = "GET";
+          const hdrs = {};
+          let body = null;
+          this.url = (u) => { reqUrl = String(u); return this; };
+          this.header = (k, v) => { hdrs[String(k)] = String(v); return this; };
+          this.get = () => { method = "GET"; return this; };
+          this.post = (b) => { method = "POST"; body = b; return this; };
+          this.build = () => ({ url: reqUrl, method, headers: hdrs, body });
+        },
+      },
+      OkHttpClient: function OkHttpClient() {
+        this.newCall = (req) => ({
+          execute: () => {
+            const resp = mockHttpHandler(req.url, req.method, req.headers, req.body ? req.body.bytes : null);
+            return {
+              code: () => resp.status,
+              body: () => ({ string: () => resp.body.toString("utf8") }),
+              close: () => {},
+            };
+          },
+        });
+      },
+    },
+    android: {
+      os: {
+        Build: {
+          BRAND: "Xiaomi",
+          MANUFACTURER: "Xiaomi",
+          MODEL: "23116PN5BC",
+          DISPLAY: "UKQ1.230804.001 release-keys",
+          VERSION: { RELEASE: "14", SDK_INT: 34 },
+        },
+      },
+    },
+  };
+
+  // Create ISOLATED shareScope (NO source, NO cache, NO java!) matching Legado's BaseSourceExtensions.getShareScope()
+  const shareScope = { Packages };
+  const shareCtx = vm.createContext(shareScope);
+  vm.runInContext(src.jsLib, shareCtx);
+
+  // 5. Bit-for-bit verification of ALL pure-ES5 crypto primitives vs Node native crypto/zlib & src/sign.js!
+  // 5a. MD5 & SM3 & SHA-512
+  const testQuery = "iid=7398123456789099999&device_id=7398123456789012345&version_name=7.0.1.32&item_id=7173216089122439711&req_type=1";
+  const testStub = md5("hello-fanqie-body");
+  const testTs = 1797236876;
+
+  assert.equal(vm.runInContext(`fqMd5Hex(fqUtf8ToBytes("hello-fanqie-body"))`, shareCtx), testStub);
+  assert.equal(vm.runInContext(`fqHex(fqSm3(fqUtf8ToBytes(${JSON.stringify(testQuery)})))`, shareCtx), hex(sm3(testQuery)));
+  for (const sample of ["", "abc", "x".repeat(111), "y".repeat(112), "z".repeat(128), "中文SHA512校验".repeat(40)]) {
+    const expectedSha = crypto.createHash("sha512").update(sample, "utf8").digest("hex");
+    const gotSha = vm.runInContext(`fqHex(fqSha512Bytes(fqUtf8ToBytes(${JSON.stringify(sample)})))`, shareCtx);
+    assert.equal(gotSha, expectedSha, `Pure-ES5 SHA-512 mismatch for length ${sample.length}`);
+  }
+
+  // 5b. Pure-ES5 AES-128-CBC encrypt & decrypt
+  for (const plainLen of [0, 1, 15, 16, 17, 1024]) {
+    const k = crypto.randomBytes(16);
+    const iv = crypto.randomBytes(16);
+    const pt = crypto.randomBytes(plainLen);
+    const nc = crypto.createCipheriv("aes-128-cbc", k, iv);
+    const expectedCt = Buffer.concat([nc.update(pt), nc.final()]).toString("hex");
+    const gotCt = vm.runInContext(
+      `fqHex(fqAesCbcEncrypt(fqUnhex("${k.toString("hex")}"), fqUnhex("${iv.toString("hex")}"), fqUnhex("${pt.toString("hex")}")))`,
+      shareCtx
+    );
+    assert.equal(gotCt, expectedCt, `Pure-ES5 AES-128-CBC encrypt mismatch for len=${plainLen}`);
+    const gotPt = vm.runInContext(
+      `fqHex(fqAesCbcDecrypt(fqUnhex("${k.toString("hex")}"), fqUnhex("${iv.toString("hex")}"), fqUnhex("${expectedCt}")))`,
+      shareCtx
+    );
+    assert.equal(gotPt, pt.toString("hex"), `Pure-ES5 AES-128-CBC decrypt mismatch for len=${plainLen}`);
+  }
+
+  // 5c. Pure-ES5 Gzip & Gunzip (including dynamic Huffman from Node zlib)
+  const gzippedHex = vm.runInContext(`fqHex(fqGzip(fqUtf8ToBytes(${JSON.stringify(chapterHtml)})))`, shareCtx);
+  assert.equal(zlib.gunzipSync(Buffer.from(gzippedHex, "hex")).toString("utf8"), chapterHtml);
+  const gunzippedUtf8 = vm.runInContext(`fqBytesToUtf8(fqGunzip(fqUnhex("${chapterGzipped.toString("hex")}")))`, shareCtx);
+  assert.equal(gunzippedUtf8, chapterHtml);
+
+  // 5d. x-argus & x-ladon bit-for-bit match against src/sign.js
+  const origGetRandomValues = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+  try {
+    globalThis.crypto.getRandomValues = (typedArr) => {
+      if (typedArr instanceof Uint32Array) {
+        typedArr[0] = 123456789;
+        return typedArr;
+      }
+      for (let i = 0; i < typedArr.length; i++) typedArr[i] = (i + 1) * 17;
+      return typedArr;
+    };
+    const refArgus = await getArgus(testQuery, testStub, testTs);
+    const refLadon = await getLadon(testTs);
+    const es5Argus = vm.runInContext(
+      `fqGetArgus(${JSON.stringify(testQuery)}, ${JSON.stringify(testStub)}, ${testTs}, 123456789)`,
+      shareCtx
+    );
+    const es5Ladon = vm.runInContext(`fqGetLadon(${testTs}, [17, 34, 51, 68])`, shareCtx);
+    assert.equal(es5Argus, refArgus, "ES5 x-argus must match BigInt reference bit-for-bit");
+    assert.equal(es5Ladon, refLadon, "ES5 x-ladon must match BigInt reference bit-for-bit");
+  } finally {
+    globalThis.crypto.getRandomValues = origGetRandomValues;
+  }
+
+  // 6. Helper to run a Legado rule in a FRESH child scope inheriting ONLY from shareScope (never mutating shareScope!)
+  const memCache = new Map();
+  let sourceVar = JSON.stringify({ volume: { status: true, mode: 1 } });
+  const toasts = [];
+  const makeLegadoJava = () => ({
+    toast: (m) => toasts.push(String(m)),
+    longToast: (m) => toasts.push(String(m)),
+    log: () => {},
+    base64DecodeToByteArray: (b64) => toSignedByteArr(Buffer.from(String(b64), "base64")),
+    get: (urlStr, hdrs) => {
+      const r = mockHttpHandler(urlStr, "GET", hdrs || {}, null);
+      return { code: () => r.status, body: () => r.body.toString("utf8") };
+    },
+    post: (urlStr, bodyStr, hdrs) => {
+      const r = mockHttpHandler(urlStr, "POST", hdrs || {}, Buffer.from(String(bodyStr), "utf8"));
+      return { code: () => r.status, body: () => r.body.toString("utf8") };
+    },
+    ajax: () => JSON.stringify({ code: 0, data: { status: "healthy" } }),
+    refreshExplore: () => {},
+  });
+
+  function runRuleInChildScope(scriptCode, extraBindings = {}) {
+    const child = Object.create(shareScope);
+    child.java = makeLegadoJava();
+    child.cache = {
+      get: (k) => (memCache.has(k) ? memCache.get(k) : null),
+      put: (k, v) => memCache.set(k, String(v)),
+      delete: (k) => memCache.delete(k),
+    };
+    child.source = {
+      getVariable: () => sourceVar,
+      setVariable: (v) => { sourceVar = String(v); },
+    };
+    child.book = { getVariable: () => "" };
+    Object.assign(child, extraBindings);
+    return vm.runInContext(scriptCode, vm.createContext(child));
+  }
+
+  // 7. End-to-end TOC -> data:;base64 decode -> Content fetch & decrypt (Chapter 1)
+  const mockCatalogJson = JSON.stringify({
+    code: 0,
+    data: {
+      volume_list: [
+        {
+          title: "第一卷",
+          chapter_list: [
+            { item_id: "7173216089122439711", title: "第1章 本地直连", update_time: "2026-12-10", char_count: 2048 },
+            { item_id: "7173216089122439712", title: "第2章 复用设备", update_time: "2026-12-10", char_count: 2048 },
+          ],
+        },
+        {
+          title: "第二卷",
+          chapter_list: [
+            { item_id: "7173216089122439713", title: "第3章 第二卷", update_time: "2026-12-10", char_count: 1024 },
+          ],
+        },
+      ],
+    },
+  });
+  const tocItems = runRuleInChildScope(tocScript, { result: mockCatalogJson });
+  assert.equal(tocItems.length, 5); // 2 volume headers + 3 chapters
+  assert.equal(tocItems[0].isVolume, true);
+  assert.ok(tocItems[1].url.startsWith("data:;base64,"), "chapter URL must be a clean data:;base64 URI");
+  assert.equal(tocItems[1].url.includes("<js>"), false);
+
+  // Simulate Legado's AnalyzeUrl decoding `data:;base64,...` into `result`
+  const decodeDataUri = (u) => Buffer.from(u.slice("data:;base64,".length), "base64").toString("utf8");
+  const ch1Text = runRuleInChildScope(contentScript, {
+    result: decodeDataUri(tocItems[1].url),
+    baseUrl: tocItems[1].url,
+    chapter: { url: tocItems[1].url },
+  });
+  assert.ok(ch1Text.startsWith("这是手机本地纯 ES5 解密的正文内容！包含中文、标点、Emoji😀"));
+  assert.equal(registerCount, 1, "must register device exactly once");
+  assert.equal(keyRegCount, 1, "must register key exactly once");
+
+  // Verify user's existing `volume` variable was preserved & device saved properly despite isolated shareScope!
+  const savedVar = JSON.parse(sourceVar);
+  assert.deepEqual(savedVar.volume, { status: true, mode: 1 });
+  assert.equal(savedVar._fq_direct_device.device_brand, "Xiaomi");
+  assert.equal(savedVar._fq_direct_device.device_type, "23116PN5BC");
+  assert.equal(savedVar._fq_direct_device.real_phone, true);
+  assert.equal(savedVar._fq_direct_device.verified_ok, true);
+
+  // 8. Chapter 2 in a brand-new child scope MUST reuse cached device & key (NO second registration!)
+  const ch2Text = runRuleInChildScope(contentScript, {
+    result: decodeDataUri(tocItems[2].url),
+    baseUrl: tocItems[2].url,
+    chapter: { url: tocItems[2].url },
+  });
+  assert.equal(ch2Text, ch1Text);
+  assert.equal(registerCount, 1, "second chapter must reuse cached device without re-registering");
+  assert.equal(keyRegCount, 1, "second chapter must reuse cached key without re-registering");
+
+  // 9. Key mismatch (`content: "Invalid"`) auto-recovers via plain-JSON java.post /reading/crypt/registerkey
+  forceInvalidOnce = true;
+  const ch3Text = runRuleInChildScope(contentScript, {
+    result: decodeDataUri(tocItems[2].url),
+    baseUrl: tocItems[2].url,
+    chapter: { url: tocItems[2].url },
+  });
+  assert.equal(ch3Text, ch1Text);
+  assert.equal(keyRegCount, 2, "key mismatch must trigger exactly one key refresh");
+  assert.equal(registerCount, 1, "key mismatch must not re-register device");
+
+  // 10. Login UI actions work cleanly in isolated child scope
+  toasts.length = 0;
+  runRuleInChildScope(`${src.loginUrl}\nshowLocalDevice();`);
+  assert.match(toasts.join("\n"), /7398123456789012345/);
+  assert.match(toasts.join("\n"), /已验证可用/);
+
+  toasts.length = 0;
+  runRuleInChildScope(`${src.loginUrl}\nclearLocalDevice();\nshowLocalDevice();`);
+  assert.match(toasts.join("\n"), /本机尚未注册直连设备/);
+  assert.equal(JSON.parse(sourceVar)._fq_direct_device, undefined);
+  assert.deepEqual(JSON.parse(sourceVar).volume, { status: true, mode: 1 });
 });

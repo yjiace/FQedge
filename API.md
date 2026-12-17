@@ -103,6 +103,7 @@
 | 漫画 | `GET` | `/api/comic/image` | - | 86400s | 代理下载并 AES-GCM 解密漫画加密图片 |
 | 工具 | `GET/POST` | `/api/font/decrypt` | - | 无 | 解密番茄网页版自定义字体混淆文本 |
 | 客户端 | `GET` | `/api/legado.json` | `/api/client/legado` | 300s | 返回自动适配当前域名的 Legado（阅读 App）书源 JSON 数组（支持 `api_key`、`download=1`） |
+| 客户端 | `GET` | `/api/legado-direct.json` | `/api/client/legado-direct` | 300s | 返回方案 2B 本机直连 Legado 书源 JSON（搜索/目录走 EdgeOne，设备注册/签名/正文解密 100% 手机本地直连，绕开 EdgeOne 机房 IP 风控） |
 | 客户端 | `GET` | `/api/legado-e.json` | `/api/client/legado-e` | 300s | 返回适配 `Luoyacheng/legado-E`（阅读 Sigma）的小说/漫画/听书/短剧全套书源 JSON |
 | 客户端 | `GET` | `/api/fqweb-edge-helper.user.js` | `/api/client/userscript.user.js` | 300s | 返回 `application/javascript` 油猴脚本，浏览器点击可直接唤起油猴安装（支持 `api_key`） |
 | 兼容 | `GET` | `/reading/*` | - | 无 | 兼容原 FQWeb 的签名透传代理 |

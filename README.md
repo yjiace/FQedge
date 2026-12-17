@@ -62,6 +62,7 @@ edge-function/
 ├── clients/
 │   ├── fqweb-edge-helper.user.js      # 基于本 EdgeOne 服务的轻量油猴脚本（默认指向 https://fq.smallyoung.cn）
 │   ├── legado-source.json             # 适配本 EdgeOne 服务的标准 Legado（阅读）书源
+│   ├── legado-direct-source.json      # 方案 2B 本机直连 Legado 书源（搜索/目录走 EdgeOne，注册/签名/正文解密 100% 手机本地直连）
 │   └── legado-e-source.json           # 适配 Luoyacheng/legado-E（阅读 Sigma）的小说/漫画/听书/短剧全套书源
 ├── dist/
 │   └── edgeone-edge-function.js       # 单文件边缘函数产物（供 EdgeOne 控制台直接粘贴）

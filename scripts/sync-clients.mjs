@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Generates src/clients.js from clients/legado-source.json, clients/legado-e-source.json,
+// Generates src/clients.js from clients/legado-source.json, clients/legado-direct-source.json, clients/legado-e-source.json,
 // and clients/fqweb-edge-helper.user.js so EdgeOne Pages Functions, EdgeOne standalone bundle,
 // and local dev server all serve up-to-date client payloads without needing filesystem access at runtime.
 
@@ -13,15 +13,18 @@ const rootDir = path.resolve(__dirname, "..");
 export async function syncClients() {
   const legadoRaw = await readFile(path.join(rootDir, "clients", "legado-source.json"), "utf8");
   const legadoJson = JSON.parse(legadoRaw);
+  const legadoDirectRaw = await readFile(path.join(rootDir, "clients", "legado-direct-source.json"), "utf8");
+  const legadoDirectJson = JSON.parse(legadoDirectRaw);
   const legadoERaw = await readFile(path.join(rootDir, "clients", "legado-e-source.json"), "utf8");
   const legadoEJson = JSON.parse(legadoERaw);
   const userscriptRaw = await readFile(path.join(rootDir, "clients", "fqweb-edge-helper.user.js"), "utf8");
 
-  const code = `// Auto-generated from clients/legado-source.json, clients/legado-e-source.json and clients/fqweb-edge-helper.user.js
+  const code = `// Auto-generated from clients/legado-source.json, clients/legado-direct-source.json, clients/legado-e-source.json and clients/fqweb-edge-helper.user.js
 // Run \`node scripts/sync-clients.mjs\` (or \`npm run build\`) after editing files in clients/.
 
 const DEFAULT_ORIGIN = "https://fq.smallyoung.cn";
 const LEGADO_TEMPLATE_JSON = ${JSON.stringify(JSON.stringify(legadoJson))};
+const LEGADO_DIRECT_TEMPLATE_JSON = ${JSON.stringify(JSON.stringify(legadoDirectJson))};
 const LEGADO_E_TEMPLATE_JSON = ${JSON.stringify(JSON.stringify(legadoEJson))};
 const USERSCRIPT_TEMPLATE = ${JSON.stringify(userscriptRaw)};
 
@@ -75,6 +78,10 @@ function buildSourceFromTemplate(templateJson, origin = DEFAULT_ORIGIN, apiKey =
 
 export function buildLegadoSource(origin = DEFAULT_ORIGIN, apiKey = "") {
   return buildSourceFromTemplate(LEGADO_TEMPLATE_JSON, origin, apiKey);
+}
+
+export function buildLegadoDirectSource(origin = DEFAULT_ORIGIN, apiKey = "") {
+  return buildSourceFromTemplate(LEGADO_DIRECT_TEMPLATE_JSON, origin, apiKey);
 }
 
 export function buildLegadoESource(origin = DEFAULT_ORIGIN, apiKey = "") {

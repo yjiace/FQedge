@@ -4,3 +4,4 @@ node_modules/
 .edgeone/
 .DS_Store
 *.log
+.idea/

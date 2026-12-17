@@ -785,6 +785,38 @@
           </div>
         </div>
 
+        <!-- Legado Option 2B Phone-Direct Book Source -->
+        <div class="client-box">
+          <div class="client-box-head">
+            <div class="client-box-title">
+              ⚡ Legado 本机直连书源（方案 2B）
+              <span class="pill ok">抗机房 IP 风控</span>
+            </div>
+            <div class="qr-mode-tabs" id="qrDirectModeTabs">
+              <button type="button" class="qr-mode-btn active" data-mode="scheme">扫码一键导入</button>
+              <button type="button" class="qr-mode-btn" data-mode="raw">纯链接二维码</button>
+            </div>
+          </div>
+
+          <div class="legado-layout">
+            <div class="qr-panel">
+              <div class="qr-box" id="legadoDirectQrBox" title="使用阅读 App 扫码导入方案 2B 本机直连书源"></div>
+              <div class="sub" id="qrDirectModeHint" style="text-align:center;">阅读 App「扫码导入」直达</div>
+            </div>
+            <div class="client-info">
+              <div class="sub">
+                <strong>混合防风控架构</strong>：搜索/发现/目录走 EdgeOne；<strong>设备注册、x-argus/x-ladon 签名、正文拉取与 AES+Gzip 解密 100% 在手机本地完成</strong>，直走手机 4G/5G/家宽 IP 与真实机型，独立于上方标准书源可共存导入。
+              </div>
+              <div class="url-box" id="legadoDirectUrlText">-</div>
+              <div class="btn-group">
+                <a class="btn btn-primary btn-sm btn-link" id="btnLegadoDirectImport" href="#">⚡ 一键导入直连版</a>
+                <button class="btn btn-secondary btn-sm" type="button" id="btnCopyLegadoDirect">复制书源链接</button>
+                <a class="btn btn-secondary btn-sm btn-link" id="btnDownloadLegadoDirect" href="/api/legado-direct.json?download=1">下载 JSON</a>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Legado-E Multimedia Book Source -->
         <div class="client-box">
           <div class="client-box-head">
@@ -1855,6 +1887,7 @@
         { name: "scope", label: "作用域选择器 (可选)", value: "#reader" },
       ]},
       { id: "legadoSource", method: "GET", path: "/api/legado.json", desc: "Legado 书源", params: [] },
+      { id: "legadoDirectSource", method: "GET", path: "/api/legado-direct.json", desc: "Legado 本机直连书源 (2B)", params: [] },
       { id: "legadoESource", method: "GET", path: "/api/legado-e.json", desc: "legado-E 全媒体书源", params: [] },
       { id: "userscript", method: "GET", path: "/api/fqweb-edge-helper.user.js", desc: "油猴脚本", params: [] },
       { id: "catList", method: "GET", path: "/api/category/list", desc: "分类列表", params: [
@@ -2303,20 +2336,38 @@
       const legadoJsonUrl = `${origin}/api/legado.json${qs}`;
       const legadoDownloadUrl = `${origin}/api/legado.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
       const legadoSchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoJsonUrl)}`;
+      const legadoDirectJsonUrl = `${origin}/api/legado-direct.json${qs}`;
+      const legadoDirectDownloadUrl = `${origin}/api/legado-direct.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
+      const legadoDirectSchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoDirectJsonUrl)}`;
       const legadoEJsonUrl = `${origin}/api/legado-e.json${qs}`;
       const legadoEDownloadUrl = `${origin}/api/legado-e.json${key ? `?api_key=${encodeURIComponent(key)}&download=1` : "?download=1"}`;
       const legadoESchemeUrl = `legado://import/bookSource?src=${encodeURIComponent(legadoEJsonUrl)}`;
       const userscriptUrl = `${origin}/api/fqweb-edge-helper.user.js${qs}`;
-      return { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl, userscriptUrl };
+      return {
+        legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl,
+        legadoDirectJsonUrl, legadoDirectDownloadUrl, legadoDirectSchemeUrl,
+        legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl,
+        userscriptUrl,
+      };
     }
 
+    let qrDirectMode = "scheme";
     let qrEMode = "scheme";
 
     function refreshClientLinks() {
-      const { legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl, legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl, userscriptUrl } = getClientUrls();
+      const {
+        legadoJsonUrl, legadoDownloadUrl, legadoSchemeUrl,
+        legadoDirectJsonUrl, legadoDirectDownloadUrl, legadoDirectSchemeUrl,
+        legadoEJsonUrl, legadoEDownloadUrl, legadoESchemeUrl,
+        userscriptUrl,
+      } = getClientUrls();
       document.getElementById("legadoUrlText").textContent = legadoJsonUrl;
       document.getElementById("btnLegadoImport").href = legadoSchemeUrl;
       document.getElementById("btnDownloadLegado").href = legadoDownloadUrl;
+
+      document.getElementById("legadoDirectUrlText").textContent = legadoDirectJsonUrl;
+      document.getElementById("btnLegadoDirectImport").href = legadoDirectSchemeUrl;
+      document.getElementById("btnDownloadLegadoDirect").href = legadoDirectDownloadUrl;
 
       document.getElementById("legadoEUrlText").textContent = legadoEJsonUrl;
       document.getElementById("btnLegadoEImport").href = legadoESchemeUrl;
@@ -2329,6 +2380,11 @@
       document.getElementById("legadoQrBox").innerHTML = renderQrSvg(qrPayload);
       document.getElementById("qrModeHint").textContent =
         qrMode === "scheme" ? "阅读 App「扫码导入」直达" : "书源 JSON 直链二维码";
+
+      const qrDirectPayload = qrDirectMode === "scheme" ? legadoDirectSchemeUrl : legadoDirectJsonUrl;
+      document.getElementById("legadoDirectQrBox").innerHTML = renderQrSvg(qrDirectPayload);
+      document.getElementById("qrDirectModeHint").textContent =
+        qrDirectMode === "scheme" ? "阅读 App「扫码导入」直达" : "直连版 JSON 直链二维码";
 
       const qrEPayload = qrEMode === "scheme" ? legadoESchemeUrl : legadoEJsonUrl;
       document.getElementById("legadoEQrBox").innerHTML = renderQrSvg(qrEPayload);
@@ -2364,6 +2420,16 @@
       });
     });
 
+    document.querySelectorAll("#qrDirectModeTabs .qr-mode-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        qrDirectMode = btn.dataset.mode || "scheme";
+        document.querySelectorAll("#qrDirectModeTabs .qr-mode-btn").forEach((b) =>
+          b.classList.toggle("active", b === btn)
+        );
+        refreshClientLinks();
+      });
+    });
+
     document.querySelectorAll("#qrEModeTabs .qr-mode-btn").forEach((btn) => {
       btn.addEventListener("click", () => {
         qrEMode = btn.dataset.mode || "scheme";
@@ -2381,6 +2447,10 @@
 
     document.getElementById("btnCopyLegado").addEventListener("click", () => {
       copyToClipboard(getClientUrls().legadoJsonUrl, "已复制 Legado 书源链接");
+    });
+
+    document.getElementById("btnCopyLegadoDirect").addEventListener("click", () => {
+      copyToClipboard(getClientUrls().legadoDirectJsonUrl, "已复制 Legado 本机直连书源 (2B) 链接");
     });
 
     document.getElementById("btnCopyLegadoE").addEventListener("click", () => {
