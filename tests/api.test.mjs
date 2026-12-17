@@ -1262,12 +1262,12 @@ test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-
       };
     }
     if (u.pathname.includes("/reading/user/privilege/add/v")) {
-      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["X-SS-STUB"]);
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["x-gorgon"] && headers["x-helios"] && headers["x-medusa"] && headers["X-SS-STUB"]);
       return { status: 200, body: Buffer.from(JSON.stringify({ code: 0, data: { expire_time: "1899999999" } })) };
     }
     if (u.pathname.includes("/reading/crypt/registerkey")) {
       keyRegCount++;
-      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["X-SS-STUB"]);
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["x-gorgon"] && headers["x-helios"] && headers["x-medusa"] && headers["X-SS-STUB"]);
       const isGzip = (headers["Content-Encoding"] || "").toLowerCase() === "gzip";
       const plainJsonStr = isGzip ? zlib.gunzipSync(bodyBuf).toString("utf8") : bodyBuf.toString("utf8");
       const parsedBody = JSON.parse(plainJsonStr);
@@ -1289,7 +1289,7 @@ test("option 2B (real Legado sandbox): non-greedy <js>, sealed shareScope, zero-
     }
     if (u.pathname.includes("/reading/reader/full/v")) {
       chapterFetchCount++;
-      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["x-khronos"]);
+      assert.ok(headers["x-argus"] && headers["x-ladon"] && headers["x-gorgon"] && headers["x-helios"] && headers["x-medusa"] && headers["x-khronos"]);
       assert.equal(headers["User-Agent"], "com.dragon.read");
       if (forceInvalidOnce) {
         forceInvalidOnce = false;
