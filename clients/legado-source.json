@@ -20,7 +20,7 @@
     "ruleBookInfo": {
       "author": "$.author",
       "coverUrl": "$.hd_cover_url||$.cover_url",
-      "init": "$.data",
+      "init": "<js>\n(function(){\n  function tryParse(s){\n    try { var j = JSON.parse(String(s || \"\")); return (j && typeof j === \"object\") ? j : null; } catch (e) { return null; }\n  }\n  var txt = String(result || \"\");\n  var j = tryParse(txt);\n  if ((!j || (j.code !== undefined && Number(j.code) !== 0)) && typeof baseUrl !== \"undefined\" && baseUrl && String(baseUrl).indexOf(\"http\") === 0) {\n    try {\n      var retry = String(java.ajax(String(baseUrl)) || \"\");\n      var j2 = tryParse(retry);\n      if (j2) { txt = retry; j = j2; }\n    } catch (e) {}\n  }\n  if (!j) {\n    throw new Error(\"接口返回非JSON（边缘节点临时异常，请点击重试）: \" + txt.replace(/\\s+/g, \" \").slice(0, 100));\n  }\n  if (j.code !== undefined && Number(j.code) !== 0) {\n    throw new Error(j.message || (\"接口返回错误 (code=\" + j.code + \")\"));\n  }\n  return txt;\n})()\n</js>\n$.data",
       "intro": "@js:\nvar lines = [];\nvar ut = java.getString('$.update_time');\nif (ut) lines.push('🔖 更新时间：' + ut);\nvar cc = Number(java.getString('$.chapter_count') || 0);\nif (cc > 0) lines.push('📑 章节总数：' + cc + ' 章');\nvar rc = Number(java.getString('$.read_count') || 0);\nif (rc > 0) lines.push('📖 在读人数：' + (rc >= 10000 ? (rc / 10000).toFixed(2) + '万' : String(rc)));\nvar roles = java.getString('$.roles[*]');\nif (roles) lines.push('👤 主要角色：' + String(roles).replace(/\\n+/g, '、'));\nvar summary = java.getString('$.summary');\nif (summary) lines.push('🏷️ 简介：\\n' + summary);\nvar cp = java.getString('$.copyright');\nif (cp) lines.push('📍 ' + cp);\nlines.join('\\n');",
       "kind": "@js:\nvar tags = [];\nvar cats = String(java.getString('$.categories[*]') || '').split('\\n');\nfor (var i = 0; i < cats.length; i++) {\n  var c = cats[i].trim();\n  if (c) tags.push(c);\n}\nvar st = String(java.getString('$.status') || '').trim();\nif (st && st !== '未知') tags.push(st);\nvar sc = String(java.getString('$.score') || '').trim();\nif (sc && Number(sc) > 0) tags.push(sc + '分');\ntags.join(',');",
       "lastChapter": "@js:\nvar t = String(java.getString('$.last_chapter_title') || '').trim();\nvar u = String(java.getString('$.update_time') || '').trim();\nvar parts = [];\nif (t) parts.push(t);\nif (u) parts.push(u.slice(0, 10));\nparts.join(' · ');",
@@ -34,7 +34,7 @@
     },
     "ruleExplore": {
       "author": "$.author",
-      "bookList": "$.data.books[*]||$.data[*].books[*]",
+      "bookList": "<js>\n(function(){\n  function tryParse(s){\n    try { var j = JSON.parse(String(s || \"\")); return (j && typeof j === \"object\") ? j : null; } catch (e) { return null; }\n  }\n  var txt = String(result || \"\");\n  var j = tryParse(txt);\n  if ((!j || (j.code !== undefined && Number(j.code) !== 0)) && typeof baseUrl !== \"undefined\" && baseUrl && String(baseUrl).indexOf(\"http\") === 0) {\n    try {\n      var retry = String(java.ajax(String(baseUrl)) || \"\");\n      var j2 = tryParse(retry);\n      if (j2) { txt = retry; j = j2; }\n    } catch (e) {}\n  }\n  if (!j) {\n    throw new Error(\"接口返回非JSON（边缘节点临时异常，请点击重试）: \" + txt.replace(/\\s+/g, \" \").slice(0, 100));\n  }\n  if (j.code !== undefined && Number(j.code) !== 0) {\n    throw new Error(j.message || (\"接口返回错误 (code=\" + j.code + \")\"));\n  }\n  return txt;\n})()\n</js>\n$.data.books[*]||$.data[*].books[*]",
       "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
       "coverUrl": "$.hd_cover_url||$.cover_url",
       "intro": "$.summary||$.desc##\\n",
@@ -45,7 +45,7 @@
     },
     "ruleSearch": {
       "author": "$.author",
-      "bookList": "$.data.books[*]",
+      "bookList": "<js>\n(function(){\n  function tryParse(s){\n    try { var j = JSON.parse(String(s || \"\")); return (j && typeof j === \"object\") ? j : null; } catch (e) { return null; }\n  }\n  var txt = String(result || \"\");\n  var j = tryParse(txt);\n  if ((!j || (j.code !== undefined && Number(j.code) !== 0)) && typeof baseUrl !== \"undefined\" && baseUrl && String(baseUrl).indexOf(\"http\") === 0) {\n    try {\n      var retry = String(java.ajax(String(baseUrl)) || \"\");\n      var j2 = tryParse(retry);\n      if (j2) { txt = retry; j = j2; }\n    } catch (e) {}\n  }\n  if (!j) {\n    throw new Error(\"接口返回非JSON（边缘节点临时异常，请点击重试）: \" + txt.replace(/\\s+/g, \" \").slice(0, 100));\n  }\n  if (j.code !== undefined && Number(j.code) !== 0) {\n    throw new Error(j.message || (\"接口返回错误 (code=\" + j.code + \")\"));\n  }\n  return txt;\n})()\n</js>\n$.data.books[*]",
       "bookUrl": "https://fq.smallyoung.cn/api/book/info?book_id={{$.book_id}}",
       "coverUrl": "$.cover_url",
       "intro": "$.summary",

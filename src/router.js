@@ -100,6 +100,7 @@ export function getApiManifest() {
 }
 
 export async function handleRequest(request, env = {}, options = {}) {
+  try {
   const url = new URL(request.url);
   const path = url.pathname.replace(/\/+$/, "") || "/";
 
@@ -247,7 +248,6 @@ export async function handleRequest(request, env = {}, options = {}) {
   const q = (name, fallback = "") => (url.searchParams.get(name) ?? fallback).trim();
   const isRaw = q("raw") === "1" || q("raw") === "true";
 
-  try {
     // 1. Search
     if (path === "/api/search" || path === "/search") {
       const query = q("query") || q("q") || q("keyword");

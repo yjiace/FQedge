@@ -239,17 +239,28 @@ async function decryptKeyinfoResponse(encryptedB64) {
 }
 
 export class DeviceManager {
-  constructor(env = {}, fetchImpl = globalThis.fetch.bind(globalThis)) {
+  constructor(env = {}, fetchImpl = globalThis.fetch.bind(globalThis), sharedState = null) {
     this.env = env;
     this.fetch = fetchImpl;
-    this.currentDevice = null;
-    this.keyInfo = null; // { key: ArrayBuffer, keyver: number }
-    this.vipExpireTime = "";
-    this.unverified = false;
+    this._state = sharedState || {
+      currentDevice: null,
+      keyInfo: null, // { key: ArrayBuffer, keyver: number }
+      vipExpireTime: "",
+      unverified: false,
+    };
     this._ensureInflight = null;
     this._replaceInflight = null;
     this._refreshKeyInflight = null;
   }
+
+  get currentDevice() { return this._state.currentDevice; }
+  set currentDevice(v) { this._state.currentDevice = v; }
+  get keyInfo() { return this._state.keyInfo; }
+  set keyInfo(v) { this._state.keyInfo = v; }
+  get vipExpireTime() { return this._state.vipExpireTime; }
+  set vipExpireTime(v) { this._state.vipExpireTime = v; }
+  get unverified() { return this._state.unverified; }
+  set unverified(v) { this._state.unverified = v; }
 
   updateEnv(env = {}) {
     this.env = env;
@@ -653,11 +664,15 @@ export class DeviceManager {
 }
 
 export function getSharedDeviceManager(env = {}, fetchImpl) {
-  if (!globalThis.__fqDeviceManager) {
-    globalThis.__fqDeviceManager = new DeviceManager(env, fetchImpl);
-  } else {
-    globalThis.__fqDeviceManager.updateEnv(env);
-    if (fetchImpl) globalThis.__fqDeviceManager.fetch = fetchImpl;
+  // Share ONLY plain data across requests in the same isolate; never share in-flight I/O Promises
+  // or per-request `env`/KV bindings across concurrent EdgeOne/Worker requests (which triggers HTTP 545).
+  if (!globalThis.__fqDeviceState) {
+    globalThis.__fqDeviceState = {
+      currentDevice: null,
+      keyInfo: null,
+      vipExpireTime: "",
+      unverified: false,
+    };
   }
-  return globalThis.__fqDeviceManager;
+  return new DeviceManager(env, fetchImpl, globalThis.__fqDeviceState);
 }
